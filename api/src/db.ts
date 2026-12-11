@@ -1,13 +1,15 @@
 import { Sequelize, type Transaction } from 'sequelize';
-import { env } from './env.js';
+import { env, isLocalDb } from './env.js';
 
 export const sequelize = new Sequelize(env.DATABASE_URL, {
   dialect: 'postgres',
   logging: false,
   pool: { max: 3 }, // serverless: many instances, keep each one small
   define: { underscored: true },
-  // ponytail: without DATABASE_CA the TLS cert is not verified; set it (Supabase dashboard > Database > SSL) to close that.
-  dialectOptions: { ssl: env.DATABASE_CA ? { ca: env.DATABASE_CA } : { rejectUnauthorized: false } },
+  // TLS is always verified for remote databases (env.ts refuses to start without DATABASE_CA). Only a local DB skips TLS.
+  dialectOptions: {
+    ssl: isLocalDb(env.DATABASE_URL) ? false : { ca: env.DATABASE_CA!.replace(/\\n/g, '\n'), rejectUnauthorized: true },
+  },
 });
 
 /**
