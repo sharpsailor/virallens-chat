@@ -9,10 +9,17 @@ const ANON = process.env.SUPABASE_ANON_KEY!;
 
 type Doc = { id: string; name: string; status: string };
 
+// Hosted Supabase rejects throwaway email domains and may require email confirmation, so for a hosted
+// project create two confirmed users in the dashboard and set SMOKE_A_EMAIL/SMOKE_A_PASSWORD (and _B_).
+// Without them (local stack) we sign up fresh users.
 async function signup(label: string) {
   const sb = createClient(SUPA, ANON, { auth: { persistSession: false } });
-  const { data, error } = await sb.auth.signUp({ email: `${label}-${Date.now()}@smoke.test`, password: 'password-1234' });
-  assert.ok(data.session, `signup failed: ${error?.message}`);
+  const key = `SMOKE_${label.toUpperCase()}`;
+  const email = process.env[`${key}_EMAIL`];
+  const { data, error } = email
+    ? await sb.auth.signInWithPassword({ email, password: process.env[`${key}_PASSWORD`]! })
+    : await sb.auth.signUp({ email: `${label}-${Date.now()}@smoke.test`, password: 'password-1234' });
+  assert.ok(data.session, `auth failed for ${label}: ${error?.message}`);
   return { sb, token: data.session.access_token, id: data.user!.id };
 }
 
@@ -67,8 +74,8 @@ for (let i = 0; i < 60; i++) {
   await new Promise((r) => setTimeout(r, 1000));
 }
 
-const a = await signup('alice');
-const b = await signup('bob');
+const a = await signup('a');
+const b = await signup('b');
 
 // 1. upload + ingest a text file and a PDF with a table
 let r = await upload(a, 'notes.txt', text('The warranty period for the X200 is 24 months from the date of purchase.\n\nReturns are accepted within 30 days.'));
