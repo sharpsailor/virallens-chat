@@ -22,4 +22,6 @@ Secrets only via env (`.env.example` lists them); never commit real values.
 `cd api && npm run dev` (port 4000) / `cd web && npm run dev` (port 3000). Typecheck: `npm run typecheck` in each.
 
 ## AI mistakes log (README needs one concrete example)
-- (fill in as they happen: what the AI did, how it was caught, the fix)
+- **Storage policy matched nothing.** The AI wrote `exists (select 1 from documents d where d.storage_path = name ...)` inside a policy on `storage.objects`. Inside the subquery bare `name` resolves to `documents.name` (the filename), not `objects.name` (the path), so every upload was rejected. It typechecked, looked right in review and a security scan passed it. Caught by the end-to-end smoke test (`npm run smoke`) as a 500 on upload, and the API log showed `new row violates row-level security policy`. Fix: qualify as `objects.name`. Lesson: RLS/policy SQL needs a real run, not a read-through.
+- **Sequelize `update()` on a partial row.** The AI loaded a document with `attributes: [...]` (no `id`) then called `instance.update()`; Sequelize refuses ("no primary key"). Also caught by the smoke test. Replaced with an atomic `UPDATE ... WHERE status='uploading'` (which also blocks double ingest).
+- **Upload MIME type.** `uploadToSignedUrl` ignores the `contentType` option for a Blob and sends the Blob's own type, so `.md` files (empty type in many browsers) would be rejected by the bucket's mime allow-list.
