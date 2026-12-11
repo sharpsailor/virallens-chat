@@ -45,3 +45,11 @@ test('a page with tens of thousands of words is processed quickly (no quadratic 
   itemsToBlocks(items);
   assert.ok(Date.now() - t0 < 2000);
 });
+
+test('an absurdly wide row is not turned into a padded table', () => {
+  const wide = Array.from({ length: 100 }, (_, i) => w('c' + i, 20 + i * 30, 650));
+  const items = [...wide, w('a', 20, 636), w('b', 200, 636), w('c', 20, 622), w('d', 200, 622)];
+  const blocks = itemsToBlocks(items);
+  assert.ok(blocks.every((b) => b.kind === 'text'));
+  assert.ok(blocks.reduce((n, b) => n + b.text.length, 0) < 1000);
+});

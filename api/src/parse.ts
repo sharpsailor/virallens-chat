@@ -13,6 +13,8 @@ const MIN_TABLE_ROWS = 3;
 const MAX_PAGES = 500;
 const MAX_ITEMS_PAGE = 20_000;
 const MAX_ITEMS_DOC = 300_000;
+const MAX_COLS = 30; // wider than this is not a real table; padding rows to it would amplify output
+const MAX_CHARS_DOC = 5_000_000;
 
 /** Group positioned words into lines (same y), then split each line into cells at wide x-gaps. */
 function toLines(items: Item[]): Line[] {
@@ -63,7 +65,8 @@ export function itemsToBlocks(items: Item[]): Block[] {
     para = [];
   };
   const flushRun = () => {
-    if (run.length >= MIN_TABLE_ROWS) {
+    const cols = run.reduce((m, l) => Math.max(m, l.cells.length), 0);
+    if (run.length >= MIN_TABLE_ROWS && cols <= MAX_COLS) {
       flushPara();
       blocks.push(tableBlock(run));
     } else {
@@ -92,6 +95,7 @@ export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
   if (pdf.numPages > MAX_PAGES) throw new UserError(`Too many pages (${MAX_PAGES} max).`);
   const pages: Page[] = [];
   let total = 0;
+  let chars = 0;
   for (let n = 1; n <= pdf.numPages; n++) {
     const { items } = await (await pdf.getPage(n)).getTextContent();
     total += items.length;
@@ -99,9 +103,11 @@ export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
     const words: Item[] = items.flatMap((it) =>
       'str' in it ? [{ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || 10 }] : [],
     );
-    pages.push({ page: n, blocks: itemsToBlocks(words) });
+    const blocks = itemsToBlocks(words);
+    chars += blocks.reduce((t, b) => t + b.text.length, 0);
+    if (chars > MAX_CHARS_DOC) throw new UserError('Document is too large to process.');
+    pages.push({ page: n, blocks });
   }
-  const chars = pages.reduce((s, p) => s + p.blocks.reduce((t, b) => t + b.text.length, 0), 0);
   if (chars < 20 * pages.length) throw new UserError('No readable text found (scanned PDF? OCR is not supported).');
   return pages;
 }
