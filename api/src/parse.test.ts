@@ -38,3 +38,10 @@ test('rejects a fake PDF and an empty text file with user-safe errors', async ()
   await assert.rejects(parseDocument('x.pdf', new TextEncoder().encode('hello')), UserError);
   assert.throws(() => parseText(new TextEncoder().encode('  \n\n ')), UserError);
 });
+
+test('a page with tens of thousands of words is processed quickly (no quadratic blow-up)', () => {
+  const items = Array.from({ length: 20_000 }, (_, i) => w('w' + i, (i % 50) * 14, 800 - Math.floor(i / 50) * 12));
+  const t0 = Date.now();
+  itemsToBlocks(items);
+  assert.ok(Date.now() - t0 < 2000);
+});

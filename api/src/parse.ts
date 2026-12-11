@@ -9,14 +9,19 @@ type Line = { y: number; h: number; cells: string[] };
 
 const GAP = 12; // x-gap (pdf units) between words that we treat as a column break
 const MIN_TABLE_ROWS = 3;
+// Hostile-input caps: parsing runs inside a request, so bound the work.
+const MAX_PAGES = 500;
+const MAX_ITEMS_PAGE = 20_000;
+const MAX_ITEMS_DOC = 300_000;
 
 /** Group positioned words into lines (same y), then split each line into cells at wide x-gaps. */
 function toLines(items: Item[]): Line[] {
   const words = items.filter((i) => i.str.trim()).sort((a, b) => b.y - a.y || a.x - b.x);
   const rows: Item[][] = [];
   for (const w of words) {
-    const row = rows.find((r) => Math.abs(r[0].y - w.y) < Math.max(2, w.h * 0.3));
-    row ? row.push(w) : rows.push([w]);
+    // words are sorted by y (desc), so only the most recent row can match: O(n log n) overall
+    const row = rows[rows.length - 1];
+    row && row[0].y - w.y < Math.max(2, w.h * 0.3) ? row.push(w) : rows.push([w]);
   }
   return rows.map((r) => {
     r.sort((a, b) => a.x - b.x);
@@ -26,7 +31,7 @@ function toLines(items: Item[]): Line[] {
       if (gap > GAP) cells.push(r[i].str.trim());
       else cells[cells.length - 1] += (gap > 0.5 ? ' ' : '') + r[i].str.trim();
     }
-    return { y: r[0].y, h: Math.max(...r.map((i) => i.h)), cells };
+    return { y: r[0].y, h: r.reduce((m, i) => Math.max(m, i.h), 0), cells };
   }).sort((a, b) => b.y - a.y);
 }
 
@@ -34,8 +39,10 @@ const esc = (c: string) => c.replace(/\|/g, '\\|');
 
 function tableBlock(rows: Line[]): Block {
   const counts = rows.map((r) => r.cells.length);
-  const cols = Math.max(...counts);
-  const mode = [...counts].sort((a, b) => counts.filter((c) => c === b).length - counts.filter((c) => c === a).length)[0];
+  const freq = new Map<number, number>();
+  for (const c of counts) freq.set(c, (freq.get(c) ?? 0) + 1);
+  const cols = counts.reduce((m, c) => Math.max(m, c), 0);
+  const mode = [...freq.entries()].reduce((best, e) => (e[1] > best[1] ? e : best))[0];
   const md = rows.map((r) => `| ${Array.from({ length: cols }, (_, i) => esc(r.cells[i] ?? '')).join(' | ')} |`);
   md.splice(1, 0, `|${' --- |'.repeat(cols)}`);
   // Rows whose cell count disagrees with the typical row (merged/wrapped cells) = we may have misread it.
@@ -82,9 +89,13 @@ export function itemsToBlocks(items: Item[]): Block[] {
 
 export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
   const pdf = await getDocumentProxy(bytes);
+  if (pdf.numPages > MAX_PAGES) throw new UserError(`Too many pages (${MAX_PAGES} max).`);
   const pages: Page[] = [];
+  let total = 0;
   for (let n = 1; n <= pdf.numPages; n++) {
     const { items } = await (await pdf.getPage(n)).getTextContent();
+    total += items.length;
+    if (items.length > MAX_ITEMS_PAGE || total > MAX_ITEMS_DOC) throw new UserError('Document is too complex to process.');
     const words: Item[] = items.flatMap((it) =>
       'str' in it ? [{ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || 10 }] : [],
     );
