@@ -57,13 +57,15 @@ async function deleteDocument(id: string, transaction: Transaction) {
 // leaves any previous version untouched and no half-indexed document.
 app.post('/docs/:id/ingest', async (req, res) => {
   const id = z.string().uuid().parse(req.params.id);
-  const doc = await withUser(req.userId, async (t) => {
+  // Atomic claim: only one request can move uploading -> processing (a double ingest gets 409).
+  const claim = await withUser(req.userId, async (t) => {
+    const [n] = await Document.update({ status: 'processing' }, { where: { id, status: 'uploading' }, transaction: t });
     const d = await Document.findByPk(id, { attributes: ['name', 'storagePath', 'status'], transaction: t });
-    if (d?.status === 'uploading') await d.update({ status: 'processing' }, { transaction: t });
-    return d;
+    return { claimed: n === 1, doc: d };
   });
-  if (!doc) return void res.status(404).json({ error: 'not found' });
-  if (doc.status !== 'uploading') return void res.status(409).json({ error: `already ${doc.status}` });
+  if (!claim.doc) return void res.status(404).json({ error: 'not found' });
+  if (!claim.claimed) return void res.status(409).json({ error: 'already being processed or finished' });
+  const doc = claim.doc;
 
   try {
     const file = await req.sb.storage.from('docs').download(doc.storagePath);
