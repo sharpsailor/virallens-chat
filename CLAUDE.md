@@ -6,6 +6,7 @@ Monorepo, two separate Vercel projects: `web/` (Next.js + Tailwind) and `api/` (
 - **Privacy:** the API never uses a service key. Every request builds a Supabase client from the caller's JWT, so RLS applies. Never add a query that bypasses RLS.
 - **Grounded answers:** if retrieval is weak, refuse. Never call the LLM with empty/weak context. Every cited chunk id must be validated against what was actually retrieved.
 - **Untrusted documents:** document text goes in delimited tags, is described as data in the system prompt, and the model has no tools. Never render model output as HTML or auto-loading markdown images/links.
+- **Size/type:** the size in `POST /docs` is client-declared; the bucket enforces limits, and ingest must re-check the real object size and the `%PDF` magic bytes before parsing.
 - **Hard delete:** Storage object first, then `delete_document()` (removes chunks, and answers that cited the doc).
 - **Versioning:** same filename replaces. Ingest new, then `replace_old_versions()`; a failed ingest must leave the old version intact.
 - **Tables:** table chunks are kept whole with the header repeated; unsure parses set `low_confidence`.
