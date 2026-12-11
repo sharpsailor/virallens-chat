@@ -16,13 +16,21 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json();
 }
 
+// Browsers often report an empty/odd type for .md and the bucket only accepts these. The storage client
+// sends a Blob's own type (the contentType option is ignored for Blobs), so re-wrap with the right one.
+const MIME: Record<string, string> = { pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown' };
+
 /** register -> upload straight to Storage -> ingest. Re-uploading the same name replaces the old version. */
 export async function uploadDoc(file: File) {
   const { id, path, token } = await api<{ id: string; path: string; token: string }>('/docs', {
     method: 'POST',
     body: JSON.stringify({ name: file.name, size: file.size }),
   });
-  const up = await supabase.storage.from('docs').uploadToSignedUrl(path, token, file);
+  const up = await supabase.storage.from('docs').uploadToSignedUrl(
+    path,
+    token,
+    new Blob([file], { type: MIME[file.name.split('.').pop()!.toLowerCase()] }),
+  );
   if (up.error) throw up.error;
   await api(`/docs/${id}/ingest`, { method: 'POST' });
 }
