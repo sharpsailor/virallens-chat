@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { itemsToBlocks, parseDocument, parseText, UserError, type Item } from './parse.js';
+
+const w = (str: string, x: number, y: number): Item => ({ str, x, y, w: str.length * 5, h: 10 });
+
+test('aligned rows become a markdown table between two paragraphs', () => {
+  const items = [
+    w('Intro text here', 50, 700),
+    w('Item', 50, 650), w('Qty', 200, 650), w('Price', 300, 650),
+    w('Bolt', 50, 636), w('10', 200, 636), w('1.50', 300, 636),
+    w('Nut', 50, 622), w('20', 200, 622), w('0.75', 300, 622),
+    w('Closing text', 50, 560),
+  ];
+  const b = itemsToBlocks(items);
+  assert.deepEqual(b.map((x) => x.kind), ['text', 'table', 'text']);
+  assert.equal(b[1].text, '| Item | Qty | Price |\n| --- | --- | --- |\n| Bolt | 10 | 1.50 |\n| Nut | 20 | 0.75 |');
+  assert.ok(!b[1].lowConfidence);
+});
+
+test('a ragged table is flagged low-confidence instead of trusted', () => {
+  const items = [
+    w('A', 50, 650), w('B', 200, 650), w('C', 300, 650),
+    w('x', 50, 636), w('y', 200, 636),
+    w('p', 50, 622), w('q', 300, 622),
+    w('m', 50, 608), w('n', 200, 608), w('o', 300, 608),
+  ];
+  const t = itemsToBlocks(items).find((x) => x.kind === 'table');
+  assert.ok(t?.lowConfidence);
+});
+
+test('two aligned rows are prose, not a table', () => {
+  const items = [w('a', 50, 650), w('b', 200, 650), w('c', 50, 636), w('d', 200, 636)];
+  assert.ok(itemsToBlocks(items).every((x) => x.kind === 'text'));
+});
+
+test('rejects a fake PDF and an empty text file with user-safe errors', async () => {
+  await assert.rejects(parseDocument('x.pdf', new TextEncoder().encode('hello')), UserError);
+  assert.throws(() => parseText(new TextEncoder().encode('  \n\n ')), UserError);
+});
