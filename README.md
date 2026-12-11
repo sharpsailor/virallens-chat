@@ -5,7 +5,7 @@ Sign up, upload PDFs/text, ask questions, get answers with citations. RAG built 
 **Live:** TODO (Vercel URL) · **Demo video:** TODO
 
 ## Run it
-1. Create a Supabase project. Run `supabase/migrations/0001_init.sql` in the SQL editor.
+1. Create a Supabase project. Run the files in `supabase/migrations/` in filename order in the SQL editor (or `supabase db push`).
 2. Deploy the edge function: `supabase functions deploy embed`.
 3. Copy `.env.example` values into `api/.env` and `web/.env.local`.
 4. `cd api && npm i && npm run dev` · `cd web && npm i && npm run dev` → http://localhost:3000
