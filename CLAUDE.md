@@ -12,6 +12,8 @@ Monorepo, two separate Vercel projects: `web/` (Next.js + Tailwind) and `api/` (
 - **Versioning:** same filename replaces. Ingest inserts chunks and swaps out the old version in ONE transaction; a failed ingest must leave the old version intact.
 - **Tables:** table chunks are kept whole with the header repeated; unsure parses set `low_confidence`.
 
+- **Logs:** never `console.error(err)` a raw error; use `safeError()` (`api/src/log.ts`). Sequelize errors contain the SQL and its parameters, i.e. document text. Never log document content, questions or answers.
+
 ## Style
 Boring and small. No new dependency for something a few lines can do. No abstractions with a single implementation. One runnable check for non-trivial logic.
 Secrets only via env (`.env.example` lists them); never commit real values.

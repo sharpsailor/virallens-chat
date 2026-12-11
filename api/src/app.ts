@@ -9,6 +9,7 @@ import { withUser } from './db.js';
 import { embed, toVector } from './embed.js';
 import { env } from './env.js';
 import { Chunk, Document, Message, MessageCitation } from './models.js';
+import { safeError } from './log.js';
 import { parseDocument, UserError } from './parse.js';
 
 export const app = express();
@@ -93,12 +94,12 @@ app.post('/docs/:id/ingest', async (req, res) => {
 
     if (oldPaths.length) {
       const rm = await req.sb.storage.from('docs').remove(oldPaths);
-      if (rm.error) console.error('old version files not removed', oldPaths, rm.error); // rows are gone; file is orphaned
+      if (rm.error) console.error('old version files not removed', oldPaths, rm.error.message); // rows are gone; file is orphaned
     }
     res.json({ ok: true, chunks: chunks.length, replaced: oldPaths.length });
   } catch (e) {
     const msg = e instanceof UserError ? e.message : 'Processing failed. Please try again.';
-    if (!(e instanceof UserError)) console.error(e);
+    if (!(e instanceof UserError)) console.error('ingest failed', id, safeError(e));
     await withUser(req.userId, (t) => Document.update({ status: 'failed', error: msg }, { where: { id }, transaction: t }));
     res.status(422).json({ error: msg });
   }
@@ -120,6 +121,6 @@ app.post('/chat', (_req, res) => void res.status(501).json({ error: 'not impleme
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad request', issues: err.issues });
-  console.error(err);
+  console.error('unhandled', safeError(err));
   res.status(500).json({ error: 'internal error' }); // never leak internals
 });
