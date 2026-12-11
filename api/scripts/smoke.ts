@@ -1,0 +1,122 @@
+// End-to-end check against a running API + Supabase (local stack by default):
+//   npm run smoke      (needs `supabase start`, `supabase functions serve embed`, and `npm run dev`)
+import assert from 'node:assert/strict';
+import { createClient } from '@supabase/supabase-js';
+
+const API = process.env.API_URL ?? 'http://localhost:4000';
+const SUPA = process.env.SUPABASE_URL!;
+const ANON = process.env.SUPABASE_ANON_KEY!;
+
+type Doc = { id: string; name: string; status: string };
+
+async function signup(label: string) {
+  const sb = createClient(SUPA, ANON, { auth: { persistSession: false } });
+  const { data, error } = await sb.auth.signUp({ email: `${label}-${Date.now()}@smoke.test`, password: 'password-1234' });
+  assert.ok(data.session, `signup failed: ${error?.message}`);
+  return { sb, token: data.session.access_token, id: data.user!.id };
+}
+
+const call = (token: string, path: string, init: RequestInit = {}) =>
+  fetch(API + path, { ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } });
+
+async function upload(u: Awaited<ReturnType<typeof signup>>, name: string, bytes: Uint8Array) {
+  const r = await call(u.token, '/docs', { method: 'POST', body: JSON.stringify({ name, size: bytes.length }) });
+  assert.equal(r.status, 200, `register ${name}: ${await r.clone().text()}`);
+  const { id, path, token } = (await r.json()) as { id: string; path: string; token: string };
+  const up = await u.sb.storage.from('docs').uploadToSignedUrl(
+    path,
+    token,
+    new Blob([bytes], { type: name.endsWith('.pdf') ? 'application/pdf' : 'text/plain' }),
+  );
+  assert.ok(!up.error, `storage upload: ${up.error?.message}`);
+  const ing = await call(u.token, `/docs/${id}/ingest`, { method: 'POST' });
+  return { id, path, ingest: ing, body: (await ing.json()) as Record<string, unknown> };
+}
+
+const list = async (token: string) => (await (await call(token, '/docs')).json()) as Doc[];
+const text = (s: string) => new TextEncoder().encode(s);
+
+/** Minimal one-page PDF with words placed at exact coordinates (so we can test table detection). */
+function pdf(words: { t: string; x: number; y: number }[]): Uint8Array {
+  const content = 'BT /F1 10 Tf\n' + words.map((w) => `1 0 0 1 ${w.x} ${w.y} Tm (${w.t}) Tj`).join('\n') + '\nET';
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets = objs.map((o, i) => {
+    const at = out.length;
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return at;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return text(out);
+}
+
+let n = 0;
+const ok = (msg: string) => console.log(`  ok ${++n}  ${msg}`);
+
+for (let i = 0; i < 60; i++) {
+  if ((await fetch(`${API}/health`).catch(() => null))?.ok) break;
+  if (i === 59) throw new Error(`API not reachable at ${API}`);
+  await new Promise((r) => setTimeout(r, 1000));
+}
+
+const a = await signup('alice');
+const b = await signup('bob');
+
+// 1. upload + ingest a text file and a PDF with a table
+let r = await upload(a, 'notes.txt', text('The warranty period for the X200 is 24 months from the date of purchase.\n\nReturns are accepted within 30 days.'));
+assert.equal(r.ingest.status, 200, JSON.stringify(r.body));
+const notesV1 = r.id;
+ok(`txt ingested (${r.body.chunks} chunk)`);
+
+r = await upload(a, 'prices.pdf', pdf([
+  { t: 'Price list for the current quarter, effective January first.', x: 50, y: 700 },
+  { t: 'Item', x: 50, y: 650 }, { t: 'Qty', x: 250, y: 650 }, { t: 'Price', x: 400, y: 650 },
+  { t: 'Bolt', x: 50, y: 635 }, { t: '10', x: 250, y: 635 }, { t: '1.50', x: 400, y: 635 },
+  { t: 'Nut', x: 50, y: 620 }, { t: '20', x: 250, y: 620 }, { t: '0.75', x: 400, y: 620 },
+]));
+assert.equal(r.ingest.status, 200, JSON.stringify(r.body));
+ok(`pdf ingested (${r.body.chunks} chunks)`);
+assert.deepEqual((await list(a.token)).map((d) => d.status).sort(), ['ready', 'ready']);
+ok('alice sees 2 ready documents');
+
+// 2. isolation: bob sees nothing and cannot touch alice's documents
+assert.deepEqual(await list(b.token), []);
+assert.equal((await call(b.token, `/docs/${notesV1}`, { method: 'DELETE' })).status, 404);
+assert.equal((await call(b.token, `/docs/${notesV1}/ingest`, { method: 'POST' })).status, 404);
+ok("bob sees none of alice's docs; delete and ingest on them return 404");
+
+// 3. new version of the same filename replaces the old one
+r = await upload(a, 'notes.txt', text('The warranty period for the X200 is now 36 months from purchase.'));
+assert.equal(r.ingest.status, 200, JSON.stringify(r.body));
+assert.equal(r.body.replaced, 1);
+const docs = await list(a.token);
+assert.equal(docs.filter((d) => d.name === 'notes.txt').length, 1);
+assert.ok(!docs.some((d) => d.id === notesV1), 'old version still listed');
+const old = await a.sb.storage.from('docs').list(a.id);
+assert.ok(!old.data?.some((f) => f.name === notesV1), 'old version file still in storage');
+ok('re-upload replaced the old version (row and file gone)');
+
+// 4. hard delete removes the row and the stored file
+const del = docs.find((d) => d.name === 'prices.pdf')!;
+assert.equal((await call(a.token, `/docs/${del.id}`, { method: 'DELETE' })).status, 200);
+assert.ok(!(await list(a.token)).some((d) => d.id === del.id));
+const left = await a.sb.storage.from('docs').list(a.id);
+assert.ok(!left.data?.some((f) => f.name === del.id), 'deleted file still in storage');
+ok('delete removed the row and the stored file');
+
+// 5. input and auth guards
+assert.equal((await call(a.token, '/docs', { method: 'POST', body: JSON.stringify({ name: 'x.exe', size: 5 }) })).status, 400);
+assert.equal((await fetch(`${API}/docs`)).status, 401);
+const emb = await fetch(`${SUPA}/functions/v1/embed`, { method: 'POST', headers: { authorization: `Bearer ${ANON}`, 'content-type': 'application/json' }, body: JSON.stringify({ inputs: ['hi'] }) });
+assert.equal(emb.status, 401, 'embed must reject the public anon key');
+ok('bad extension 400, no token 401, embed rejects the anon key');
+
+console.log(`\nall ${n} checks passed`);
