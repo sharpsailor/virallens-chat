@@ -6,9 +6,10 @@ Sign up, upload PDFs/text, ask questions, get answers with citations. RAG built 
 
 ## Run it
 1. Create a Supabase project. Run the files in `supabase/migrations/` in filename order in the SQL editor (or `supabase db push`).
-2. Deploy the edge function: `supabase functions deploy embed`.
-3. Copy `.env.example` values into `api/.env` and `web/.env.local`.
-4. `cd api && npm i && npm run dev` · `cd web && npm i && npm run dev` → http://localhost:3000
+2. In the SQL editor set a password for the API's DB role: `alter role app_api with password '...';` then use it in `DATABASE_URL`.
+3. Deploy the edge function: `supabase functions deploy embed`.
+4. Copy `.env.example` values into `api/.env` and `web/.env.local`.
+5. `cd api && npm i && npm run dev` · `cd web && npm i && npm run dev` → http://localhost:3000
 
 ## How it works
 TODO (ingest → chunk → embed → hybrid retrieve → refuse-if-weak → cited answer → citation validation)
