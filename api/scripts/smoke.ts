@@ -100,6 +100,31 @@ assert.equal((await call(b.token, `/docs/${notesV1}`, { method: 'DELETE' })).sta
 assert.equal((await call(b.token, `/docs/${notesV1}/ingest`, { method: 'POST' })).status, 404);
 ok("bob sees none of alice's docs; delete and ingest on them return 404");
 
+// chat: retrieval scoping and refusal (no model needed), grounded answers only if a key is set
+const chat = async (token: string, question: string) => {
+  const res = await call(token, '/chat', { method: 'POST', body: JSON.stringify({ question }) });
+  return { status: res.status, body: (await res.json()) as { answered?: boolean; citations?: { docName: string }[] } };
+};
+const q = 'How long is the warranty period for the X200?';
+let c = await chat(b.token, q);
+assert.equal(c.status, 200);
+assert.equal(c.body.answered, false);
+assert.deepEqual(c.body.citations, []);
+ok("bob asking about alice's document gets a refusal and no citations");
+c = await chat(a.token, 'What is the capital of France?');
+assert.equal(c.body.answered, false);
+ok('off-topic question is refused');
+if (process.env.LLM_API_KEY) {
+  c = await chat(a.token, q);
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.ok(c.body.answered && c.body.citations?.some((x) => x.docName === 'notes.txt'), JSON.stringify(c.body));
+  ok('grounded answer cites notes.txt');
+} else {
+  // 502 = retrieval found a relevant passage and got as far as the (unconfigured) model
+  assert.equal((await chat(a.token, q)).status, 502);
+  ok("alice's on-topic question passes the relevance gate (grounded answer skipped: no LLM_API_KEY)");
+}
+
 // 3. new version of the same filename replaces the old one
 r = await upload(a, 'notes.txt', text('The warranty period for the X200 is now 36 months from purchase.'));
 assert.equal(r.ingest.status, 200, JSON.stringify(r.body));
