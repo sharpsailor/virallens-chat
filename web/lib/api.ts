@@ -37,7 +37,7 @@ async function readEvents(res: Response, onData: (data: any) => void) {
   }
 }
 
-export type Citation = { docName: string; uploadedAt?: string; page: number; quote: string; lowConfidence: boolean };
+export type Citation = { documentId: string; docName: string; uploadedAt?: string; page: number; quote: string; lowConfidence: boolean };
 export type Reply = { conversationId: string; answered: boolean; answer: string; citations: Citation[]; caution: boolean };
 export type Search = {
   stage: 'searching' | 'found' | 'reading' | 'checking';

@@ -38,6 +38,7 @@ export function listHistory(userId: string) {
       const citations = cites
         .filter((c) => c.messageId === assistant!.id)
         .map((c) => ({
+          documentId: c.documentId,
           docName: docs.find((d) => d.id === c.documentId)?.name ?? '',
           uploadedAt: uploadedAt(c.documentId),
           page: c.page,

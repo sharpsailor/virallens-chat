@@ -4,7 +4,7 @@ import { api, uploadDoc, watchDocs, when, type Doc } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import Chat from './chat';
 import Icon, { Logo } from './icons';
-import Preview from './preview';
+import Preview, { type Opened } from './preview';
 
 const STATUS: Record<Doc['status'], string> = { uploading: 'Uploading', processing: 'Reading', ready: 'Ready', failed: 'Not added' };
 
@@ -40,7 +40,7 @@ export default function Home() {
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState('');
   const [dragging, setDragging] = useState(false);
-  const [previewing, setPreviewing] = useState<Doc>();
+  const [previewing, setPreviewing] = useState<Opened>();
   // Bumped when a ready document disappears (deleted or replaced): the server deletes answers that cited
   // it, so the chat drops them too.
   const [epoch, setEpoch] = useState(0);
@@ -227,9 +227,13 @@ export default function Home() {
         </button>
       </aside>
 
-      {previewing && <Preview key={previewing.id} doc={previewing} onClose={() => setPreviewing(undefined)} />}
+      {previewing && <Preview key={previewing.id + previewing.cited?.quote} doc={previewing} onClose={() => setPreviewing(undefined)} />}
 
-      <Chat key={epoch} docCount={docs?.filter((d) => d.status === 'ready').length} />
+      <Chat
+        key={epoch}
+        docCount={docs?.filter((d) => d.status === 'ready').length}
+        onOpen={(c) => setPreviewing({ id: c.documentId, name: c.docName, cited: { page: c.page, quote: c.quote } })}
+      />
     </div>
   );
 }

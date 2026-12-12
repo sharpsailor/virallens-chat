@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { api, askDocs, when, type Reply, type Search } from '@/lib/api';
+import { api, askDocs, when, type Citation, type Reply, type Search } from '@/lib/api';
 import Icon from './icons';
 
 type Turn = { question: string; search?: Search; reply?: Reply; error?: string };
@@ -53,7 +53,7 @@ function Sources({ search }: { search: Search }) {
   );
 }
 
-function Answer({ reply }: { reply: Reply }) {
+function Answer({ reply, onOpen }: { reply: Reply; onOpen: (c: Citation) => void }) {
   return (
     <>
       {!reply.answered && (
@@ -73,18 +73,28 @@ function Answer({ reply }: { reply: Reply }) {
           )}
           <ul className="mt-5 space-y-3" aria-label="Sources">
             {reply.citations.map((c, j) => (
-              <li key={j} className="rounded-md border bg-white p-4">
-                <blockquote className="quote">
-                  <mark>{c.quote}</mark>
-                </blockquote>
-                <p className="mt-2 flex items-center gap-1.5 text-sm text-muted">
-                  <Icon name="file" className="size-4" />
-                  <span>
-                    {c.docName}
-                    {c.uploadedAt && ` (added ${when(c.uploadedAt)})`}, page {c.page}
-                    {c.lowConfidence && <span className="text-warn">. May be misread, check the original.</span>}
+              <li key={j}>
+                <button
+                  className="group block w-full rounded-md border bg-white p-4 text-left hover:border-action"
+                  title="Open the page this came from"
+                  onClick={() => onOpen(c)}
+                >
+                  <span className="quote block">
+                    <mark>{c.quote}</mark>
                   </span>
-                </p>
+                  <span className="mt-2 flex items-center gap-1.5 text-sm text-muted">
+                    <Icon name="file" className="size-4" />
+                    <span className="min-w-0 flex-1">
+                      {c.docName}
+                      {c.uploadedAt && ` (added ${when(c.uploadedAt)})`}, page {c.page}
+                      {c.lowConfidence && <span className="text-warn">. May be misread, check the original.</span>}
+                    </span>
+                    <span className="flex items-center gap-1 text-action group-hover:underline">
+                      Open page
+                      <Icon name="external" className="size-4" />
+                    </span>
+                  </span>
+                </button>
               </li>
             ))}
           </ul>
@@ -94,10 +104,11 @@ function Answer({ reply }: { reply: Reply }) {
   );
 }
 
+type OnOpen = (c: Citation) => void;
 type Past = { question: string; askedAt: string; reply: Reply };
 
 /** Earlier questions, newest first; each opens to its answer and sources. */
-function History({ onCleared }: { onCleared: () => void }) {
+function History({ onCleared, onOpen }: { onCleared: () => void; onOpen: OnOpen }) {
   const [past, setPast] = useState<Past[]>(); // undefined = loading
   const [error, setError] = useState('');
 
@@ -147,7 +158,7 @@ function History({ onCleared }: { onCleared: () => void }) {
                     <span className="shrink-0 text-sm text-muted">{when(t.askedAt)}</span>
                   </summary>
                   <div className="border-t px-4 pb-4">
-                    <Answer reply={t.reply} />
+                    <Answer reply={t.reply} onOpen={onOpen} />
                   </div>
                 </details>
               </li>
@@ -159,7 +170,7 @@ function History({ onCleared }: { onCleared: () => void }) {
   );
 }
 
-export default function Chat({ docCount }: { docCount?: number }) {
+export default function Chat({ docCount, onOpen }: { docCount?: number; onOpen: OnOpen }) {
   const hasDocs = docCount === undefined ? undefined : docCount > 0;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState('');
@@ -207,6 +218,7 @@ export default function Chat({ docCount }: { docCount?: number }) {
       {tab === 'history' && (
         <div className="flex-1 overflow-y-auto px-5 py-8">
           <History
+            onOpen={onOpen}
             onCleared={() => {
               setTurns([]);
               setConversationId(undefined);
@@ -239,7 +251,7 @@ export default function Chat({ docCount }: { docCount?: number }) {
                   {t.error}
                 </p>
               )}
-              {t.reply && <Answer reply={t.reply} />}
+              {t.reply && <Answer reply={t.reply} onOpen={onOpen} />}
               {t.reply && t.search?.sources && (
                 <details className="mt-4 text-sm text-muted">
                   <summary className="flex cursor-pointer list-none items-center gap-1.5 hover:text-ink">

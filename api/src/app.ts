@@ -246,7 +246,7 @@ app.post('/chat', async (req, res) => {
     answered: result.answered,
     answer: result.answer,
     citations: result.answered
-      ? result.citations.map(({ documentId, docName, page, quote, lowConfidence }) => ({ docName, uploadedAt: uploadedAt(documentId), page, quote, lowConfidence }))
+      ? result.citations.map(({ documentId, docName, page, quote, lowConfidence }) => ({ documentId, docName, uploadedAt: uploadedAt(documentId), page, quote, lowConfidence }))
       : [],
     caution: result.answered ? result.caution : false,
   });
