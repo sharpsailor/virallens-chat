@@ -198,7 +198,7 @@ supabase/       migrations/ and functions/embed
 ## Testing
 
 ```bash
-cd api && npm run typecheck && npm test     # 25 unit tests, no services needed
+cd api && npm run typecheck && npm test     # 26 unit tests, no services needed
 cd api && npm run smoke                     # 15 end-to-end checks against a real project
 api/node_modules/.bin/tsx --test web/lib/locate.test.ts   # quote highlighting
 ```
