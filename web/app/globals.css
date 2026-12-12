@@ -1,1 +1,6 @@
 @import "tailwindcss";
+
+/* Tailwind v4 defaults borders to the text colour; use a soft grey instead. */
+@layer base {
+  *, ::before, ::after { border-color: var(--color-slate-300); }
+}

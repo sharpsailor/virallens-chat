@@ -7,3 +7,4 @@ dist
 .vercel
 *.log
 *.tsbuildinfo
+web/AGENTS.md
