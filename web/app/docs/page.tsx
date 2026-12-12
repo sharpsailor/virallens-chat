@@ -21,7 +21,7 @@ export default function Docs() {
   const refresh = useCallback(() => api<Doc[]>('/docs').then(setDocs).catch((e) => setError(e.message)), []);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => (data.session ? refresh() : router.push('/')));
+    supabase.auth.getSession().then(({ data }) => (data.session ? refresh() : router.replace('/')));
   }, [refresh, router]);
 
   async function onFile(file?: File) {

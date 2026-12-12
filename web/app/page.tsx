@@ -1,6 +1,6 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
 export default function Login() {
@@ -10,6 +10,12 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const [busy, setBusy] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
+
+  // Already signed in: go straight to the documents. Render nothing until we know, so the form doesn't flash.
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => (data.session ? router.replace('/docs') : setSignedOut(true)));
+  }, [router]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -24,6 +30,8 @@ export default function Login() {
     if (!data.session) return setMessage({ text: 'Check your email to confirm your account, then sign in.', error: false });
     router.push('/docs');
   }
+
+  if (!signedOut) return null;
 
   return (
     <main className="mx-auto grid min-h-dvh max-w-6xl items-center gap-12 px-6 py-10 lg:grid-cols-[1.2fr_1fr]">
