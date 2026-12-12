@@ -16,7 +16,7 @@ Monorepo, two separate Vercel projects: `web/` (Next.js + Tailwind) and `api/` (
 
 - **Logs:** events go through `log()` (ids, counts, timings, status codes only; no file names). Never `console.error(err)` a raw error; use `safeError()` (`api/src/log.ts`). Sequelize errors contain the SQL and its parameters, i.e. document text. Never log document content, questions or answers.
 
-- **LLM:** any OpenAI-compatible API (`api/src/llm.ts`, OpenRouter by default). No tools for the model; its output is untrusted and must pass `verify()`. `LLM_DATA_COLLECTION=deny` by default so providers don't retain document passages.
+- **LLM:** any OpenAI-compatible API (`api/src/llm.ts`; OpenRouter by default, the live app uses OpenAI `gpt-4.1-mini`). No tools for the model; its output is untrusted and must pass `verify()`. `LLM_DATA_COLLECTION=deny` by default so providers don't retain document passages.
 
 ## Style
 Boring and small. No new dependency for something a few lines can do. No abstractions with a single implementation. One runnable check for non-trivial logic.

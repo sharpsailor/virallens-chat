@@ -50,7 +50,7 @@ flowchart LR
     API -->|as the signed-in user, RLS| DB[(Postgres<br/>pgvector + full-text)]
     API -->|read and delete own files| ST
     API -->|text to vectors| EM[Edge Function<br/>gte-small]
-    API -->|top passages + question| LLM[Open model<br/>via OpenRouter]
+    API -->|top passages + question| LLM[OpenAI<br/>gpt-4.1-mini]
 ```
 
 ### Upload
@@ -88,12 +88,12 @@ The 0.80 cut-off comes from measurements on `gte-small`: relevant questions scor
 | Embeddings | `gte-small` (384 dimensions) in a Supabase Edge Function |
 | PDF text and tables | `unpdf` (pdf.js) with a column-position table detector |
 | OCR | LiteParse (Tesseract), runs inside the API |
-| Answer model | Any OpenAI-compatible API; an open model on OpenRouter |
+| Answer model | `gpt-4.1-mini` on the live app; any OpenAI-compatible API works |
 | Hosting | Two Vercel projects, `web/` and `api/` (API in Tokyo, next to the database) |
 
 ## Run it locally
 
-**You need:** Node 22 or newer, a free Supabase project, the Supabase CLI and an [OpenRouter](https://openrouter.ai/keys) key.
+**You need:** Node 22 or newer, a free Supabase project, the Supabase CLI and a key for an OpenAI-compatible API. The live app uses OpenAI (set `LLM_BASE_URL=https://api.openai.com/v1` and `LLM_MODEL=gpt-4.1-mini`); the defaults point at [OpenRouter](https://openrouter.ai/keys).
 
 ```bash
 git clone https://github.com/sharpsailor/virallens-chat.git && cd virallens-chat
@@ -152,7 +152,7 @@ cd ../web && vercel deploy --prod
 | `API_URL` | `http://localhost:4000` | Where the API calls itself to continue a long file |
 | `LLM_API_KEY` | empty | Without it, chat cannot answer; everything else works |
 | `LLM_BASE_URL`, `LLM_MODEL` | OpenRouter, `google/gemma-4-31b-it:free` | Any OpenAI-compatible endpoint |
-| `LLM_DATA_COLLECTION` | `deny` | Only providers that don't retain your passages |
+| `LLM_DATA_COLLECTION` | `deny` | OpenRouter only: route to providers that don't retain your passages |
 | `RUN_BUDGET_SECONDS` | `150` | Processing time before handing over to a new run |
 
 ## API
@@ -231,8 +231,8 @@ The smoke test signs in as two users (`SMOKE_A_*`, `SMOKE_B_*` in `api/.env`) an
 1. **Whole-document questions can be answered partially.** Only 8 passages reach the model, so "how many" or "list all" may miss rows while each quote is still genuine.
 2. **A real quote does not prove the conclusion.** The check confirms the quote exists, not that the answer follows from it. Open the page for anything that matters.
 3. **Misread tables and scans.** Flagged when the parser is unsure, but a confident misread is possible.
-4. **Passages leave the project to reach the model.** The top passages and your question go to a third-party provider. `LLM_DATA_COLLECTION=deny` limits retention, and deleting a file cannot recall what was already sent.
-5. **Free-tier capacity.** A free model key allows about 50 requests a day and can take over a minute. There is no per-user rate limit, so one person can use it all up. Free Supabase projects also pause when idle.
+4. **Passages leave the project to reach the model.** The top passages and your question go to OpenAI, which may keep requests for a limited period under its API data policy. Deleting a file cannot recall what was already sent.
+5. **No per-user rate limit.** One person can use up the model credit for everyone. Free Supabase projects also pause when idle.
 6. **Prompt injection is limited, not solved.** A hostile document can still skew the wording of an answer about itself. It cannot trigger actions or reach other users' data.
 
 ## AI setup
