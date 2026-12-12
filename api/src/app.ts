@@ -109,8 +109,11 @@ app.post('/docs/:id/ingest', async (req, res) => {
 // A long file continues here, in a fresh invocation. Only the owner's token gets this far (RLS).
 app.post('/docs/:id/continue', async (req, res) => {
   const id = z.string().uuid().parse(req.params.id);
-  const doc = await withUser(req.userId, (t) => Document.findByPk(id, { attributes: ['status'], transaction: t }));
-  if (doc?.status !== 'processing') return void res.status(404).json({ error: 'nothing to continue' });
+  // Only a run that just handed over can be continued, and only once: repeated calls can't start parallel runs.
+  const [claimed] = await withUser(req.userId, (t) =>
+    Document.update({ resumes: 0, updatedAt: new Date() }, { where: { id, status: 'processing', resumes: -1 }, transaction: t }),
+  );
+  if (!claimed) return void res.status(409).json({ error: 'nothing to continue' });
   waitUntil(processDocument(caller(req), id));
   res.status(202).json({ ok: true });
 });

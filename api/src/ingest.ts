@@ -71,7 +71,11 @@ export async function deleteDocument(id: string, transaction: Transaction) {
 }
 
 /** A new run (a new function invocation) picks up where this one stopped. */
-async function continueLater({ token }: Caller, id: string) {
+async function continueLater({ userId, token }: Caller, id: string) {
+  // resumes = -1 marks "waiting for the next run": /continue can claim it exactly once
+  await withUser(userId, (t) =>
+    Document.update({ resumes: -1, updatedAt: new Date() }, { where: { id, status: 'processing' }, transaction: t }),
+  );
   const res = await fetch(`${env.API_URL}/docs/${id}/continue`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
   if (!res.ok) log('could not start the next run', { doc: id, status: res.status }); // listDocs restarts it later
 }
