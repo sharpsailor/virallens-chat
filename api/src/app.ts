@@ -7,7 +7,8 @@ import { requireUser } from './auth.js';
 import { buildUserMessage, MIN_SIM, NOT_FOUND, UNVERIFIED, verify, type Verified } from './answer.js';
 import { withUser } from './db.js';
 import { env } from './env.js';
-import { deleteDocument, isStale, listDocs, MAX_BYTES, processDocument } from './ingest.js';
+import { deleteDocument, listDocs, MAX_BYTES, processDocument } from './ingest.js';
+import { storedName } from './names.js';
 import { Conversation, Document, Message, MessageCitation } from './models.js';
 import { ask, LlmError } from './llm.js';
 import { log, safeError } from './log.js';
@@ -28,8 +29,9 @@ app.get('/health', (_req, res) => void res.json({ ok: true }));
 app.use(requireUser);
 
 const ALLOWED = /\.(pdf|txt|md)$/i;
+const caller = (req: Request) => ({ userId: req.userId, token: req.token, sb: req.sb });
 
-app.get('/docs', async (req, res) => void res.json(await listDocs(req.userId)));
+app.get('/docs', async (req, res) => void res.json(await listDocs(caller(req))));
 
 // Server-sent events: pushes the list while anything is being processed, then ends. It reads the
 // database, not process memory, so it works whichever instance is doing the processing.
@@ -41,7 +43,7 @@ app.get('/docs/events', async (req, res) => {
   let last = '';
   try {
     while (open && Date.now() < until) {
-      const docs = await listDocs(req.userId);
+      const docs = await listDocs(caller(req));
       const json = JSON.stringify(docs);
       res.write(json === last ? ': ping\n\n' : `data: ${json}\n\n`);
       last = json;
@@ -57,32 +59,28 @@ app.get('/docs/events', async (req, res) => {
 // Step 1 of upload: register the doc and hand back a signed URL so the browser uploads
 // straight to Storage (Vercel functions cap request bodies at 4.5 MB).
 app.post('/docs', async (req, res) => {
-  const body = z.object({ name: z.string().min(1).max(200), size: z.number().int().positive() }).parse(req.body);
+  const body = z
+    .object({ name: z.string().min(1).max(200), size: z.number().int().positive(), replaces: z.string().uuid().optional() })
+    .parse(req.body);
   if (!ALLOWED.test(body.name)) return void res.status(400).json({ error: 'only .pdf, .txt, .md supported' });
   if (body.size > MAX_BYTES) return void res.status(400).json({ error: 'file too large (25 MB max)' });
 
-  // Same name again = a new attempt. A failed or abandoned one is removed now, so there are never
-  // piles of dead entries; a working version stays until the new one is ready.
-  const same = await withUser(req.userId, (t) =>
-    Document.findAll({ where: { name: body.name }, attributes: ['id', 'status', 'storagePath', 'updatedAt'], transaction: t }),
+  // Every upload is a new document. It only takes another's place when the user says so (`replaces`),
+  // and then only once it is ready.
+  const docs = await withUser(req.userId, (t) =>
+    Document.findAll({ attributes: ['id', 'status', 'replaces'], transaction: t }),
   );
-  if (same.some((d) => d.status === 'processing' && !isStale(d))) {
-    return void res.status(409).json({ error: 'A file with this name is still being processed. Wait for it to finish.' });
+  if (body.replaces) {
+    if (!docs.some((d) => d.id === body.replaces)) return void res.status(404).json({ error: 'the file to replace was not found' });
+    if (docs.some((d) => d.replaces === body.replaces && d.status === 'processing')) {
+      return void res.status(409).json({ error: 'A replacement for this file is already being processed.' });
+    }
   }
-  const dead = same.filter((d) => d.status !== 'ready');
-  if (dead.length) {
-    const rm = await req.sb.storage.from('docs').remove(dead.map((d) => d.storagePath));
-    if (rm.error) throw rm.error;
-    await withUser(req.userId, async (t) => {
-      for (const d of dead) await deleteDocument(d.id, t);
-    });
-    log('dead attempts removed', { count: dead.length });
-  }
-
   const id = randomUUID();
-  const path = `${req.userId}/${id}`; // no user-supplied name in the path
+  // own folder per document; the original name stays in `documents.name`
+  const path = `${req.userId}/${id}/${storedName(body.name)}`;
   // committed before the signed URL is issued: the storage insert policy requires this row to exist
-  await withUser(req.userId, (t) => Document.create({ id, userId: req.userId, name: body.name, storagePath: path }, { transaction: t }));
+  await withUser(req.userId, (t) => Document.create({ id, userId: req.userId, name: body.name, storagePath: path, replaces: body.replaces }, { transaction: t }));
   const signed = await req.sb.storage.from('docs').createSignedUploadUrl(path);
   if (signed.error) throw signed.error;
   log('upload registered', { doc: id, type: body.name.split('.').pop()!.toLowerCase(), bytes: body.size });
@@ -104,7 +102,16 @@ app.post('/docs/:id/ingest', async (req, res) => {
   if (!claim.claimed) return void res.status(409).json({ error: 'already being processed or finished' });
 
   // waitUntil keeps a Vercel function alive after the response; elsewhere the promise just runs.
-  waitUntil(processDocument({ userId: req.userId, token: req.token, sb: req.sb }, id));
+  waitUntil(processDocument(caller(req), id));
+  res.status(202).json({ ok: true });
+});
+
+// A long file continues here, in a fresh invocation. Only the owner's token gets this far (RLS).
+app.post('/docs/:id/continue', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const doc = await withUser(req.userId, (t) => Document.findByPk(id, { attributes: ['status'], transaction: t }));
+  if (doc?.status !== 'processing') return void res.status(404).json({ error: 'nothing to continue' });
+  waitUntil(processDocument(caller(req), id));
   res.status(202).json({ ok: true });
 });
 
@@ -138,23 +145,64 @@ app.post('/chat', async (req, res) => {
     .object({ question: z.string().trim().min(3).max(2000), conversationId: z.string().uuid().optional() })
     .parse(req.body);
 
+  // With `Accept: text/event-stream` the caller also gets each real stage as it happens. The model's text
+  // is never streamed: nothing is shown until its quotes have been checked.
+  const live = req.headers.accept === 'text/event-stream';
+  const send = (event: object) => {
+    if (!live) return;
+    if (!res.headersSent) res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform' });
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+  /** The final answer or failure: an event if the stream has started, plain JSON otherwise. */
+  const finish = (status: number, body: Record<string, unknown>) => {
+    if (!res.headersSent) return void res.status(status).json(body);
+    send({ type: status === 200 ? 'reply' : 'error', ...body });
+    res.end();
+  };
+
+  send({ type: 'searching' });
   const started = Date.now();
   const hits = await retrieve(req.userId, req.token, body.question);
   const best = hits.reduce((m, h) => Math.max(m, h.sim), 0);
   log('chat retrieval', { hits: hits.length, bestSim: best.toFixed(3), minSim: MIN_SIM, ms: Date.now() - started });
+
+  // Files can share a name: for those, say which upload an answer came from.
+  const uploaded = await withUser(req.userId, (t) =>
+    Document.findAll({ attributes: ['id', 'name', 'createdAt'], where: { status: 'ready' }, transaction: t }),
+  );
+  const uploadedAt = (id: string) => {
+    const doc = uploaded.find((d) => d.id === id);
+    return doc && uploaded.some((d) => d.id !== id && d.name === doc.name) ? doc.createdAt!.toISOString() : undefined;
+  };
+
+  // the caller's own file names and page numbers (RLS-scoped), so they can see where we looked
+  const pagesByDoc = new Map<string, { docName: string; pages: Set<number> }>();
+  for (const h of hits) {
+    const source = pagesByDoc.get(h.document_id) ?? { docName: h.doc_name, pages: new Set<number>() };
+    pagesByDoc.set(h.document_id, { ...source, pages: source.pages.add(h.page) });
+  }
+  send({
+    type: 'found',
+    passages: hits.length,
+    sources: [...pagesByDoc].map(([id, s]) => ({ docName: s.docName, uploadedAt: uploadedAt(id), pages: [...s.pages].sort((a, b) => a - b) })),
+    closeEnough: best >= MIN_SIM,
+  });
 
   let result: Verified;
   if (!hits.length || best < MIN_SIM) {
     result = { answered: false, answer: NOT_FOUND }; // no model call: nothing relevant to ground on
   } else {
     const asked = Date.now();
+    send({ type: 'reading' });
     try {
-      result = verify(await ask(buildUserMessage(hits, body.question)), hits);
+      const raw = await ask(buildUserMessage(hits, body.question));
+      send({ type: 'checking' });
+      result = verify(raw, hits);
       log('chat model', { model: env.LLM_MODEL, ms: Date.now() - asked });
     } catch (e) {
       if (!(e instanceof LlmError)) throw e;
       console.error('llm call failed', safeError(e));
-      return void res.status(502).json({ error: 'The answer service is unavailable. Please try again.' });
+      return finish(502, { error: 'The answer service is unavailable. Please try again.' });
     }
   }
 
@@ -182,13 +230,15 @@ app.post('/chat', async (req, res) => {
     }
     return cid;
   });
-  if (!conversationId) return void res.status(404).json({ error: 'conversation not found' });
+  if (!conversationId) return finish(404, { error: 'conversation not found' });
 
-  res.json({
+  finish(200, {
     conversationId,
     answered: result.answered,
     answer: result.answer,
-    citations: result.answered ? result.citations.map(({ docName, page, quote, lowConfidence }) => ({ docName, page, quote, lowConfidence })) : [],
+    citations: result.answered
+      ? result.citations.map(({ documentId, docName, page, quote, lowConfidence }) => ({ docName, uploadedAt: uploadedAt(documentId), page, quote, lowConfidence }))
+      : [],
     caution: result.answered ? result.caution : false,
   });
 });
@@ -196,5 +246,6 @@ app.post('/chat', async (req, res) => {
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad request', issues: err.issues });
   console.error('unhandled', safeError(err));
+  if (res.headersSent) return void res.end(`data: ${JSON.stringify({ type: 'error', error: 'internal error' })}\n\n`);
   res.status(500).json({ error: 'internal error' }); // never leak internals
 });

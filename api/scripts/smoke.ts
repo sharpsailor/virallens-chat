@@ -26,10 +26,20 @@ async function signup(label: string) {
 const call = (token: string, path: string, init: RequestInit = {}) =>
   fetch(API + path, { ...init, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } });
 
-async function upload(u: Awaited<ReturnType<typeof signup>>, name: string, bytes: Uint8Array) {
-  const r = await call(u.token, '/docs', { method: 'POST', body: JSON.stringify({ name, size: bytes.length }) });
+/** Uploads never overwrite, so the run removes what it added, pass or fail. */
+const created: { token: string; id: string }[] = [];
+const cleanup = () => Promise.all(created.map((d) => call(d.token, `/docs/${d.id}`, { method: 'DELETE' })));
+process.setUncaughtExceptionCaptureCallback(async (e) => {
+  console.error(e);
+  await cleanup();
+  process.exit(1);
+});
+
+async function upload(u: Awaited<ReturnType<typeof signup>>, name: string, bytes: Uint8Array, replaces?: string) {
+  const r = await call(u.token, '/docs', { method: 'POST', body: JSON.stringify({ name, size: bytes.length, replaces }) });
   assert.equal(r.status, 200, `register ${name}: ${await r.clone().text()}`);
   const { id, path, token } = (await r.json()) as { id: string; path: string; token: string };
+  created.push({ token: u.token, id });
   const up = await u.sb.storage.from('docs').uploadToSignedUrl(
     path,
     token,
@@ -95,7 +105,7 @@ r = await upload(a, 'prices.pdf', pdf([
 ]));
 ok('pdf ingested in the background');
 // only look at this test's own files: the account may hold others
-assert.deepEqual((await list(a.token)).filter((d) => ['notes.txt', 'prices.pdf'].includes(d.name)).map((d) => d.status).sort(), ['ready', 'ready']);
+assert.deepEqual((await list(a.token)).filter((d) => created.some((c) => c.id === d.id)).map((d) => d.status), ['ready', 'ready']);
 ok('alice sees 2 ready documents');
 
 // 2. isolation: bob sees nothing and cannot touch alice's documents
@@ -132,32 +142,33 @@ if (process.env.LLM_API_KEY) {
   ok("alice's on-topic question passes the relevance gate (grounded answer skipped: no LLM_API_KEY)");
 }
 
-// 3. new version of the same filename replaces the old one
-r = await upload(a, 'notes.txt', text('The warranty period for the X200 is now 36 months from purchase.'));
+// 3. the same name again is a second file; only an explicit replace removes one
+const copy = await upload(a, 'notes.txt', text('The warranty period for the X200 is 24 months, printed on the box.'));
+const both = (await list(a.token)).filter((d) => d.name === 'notes.txt').map((d) => d.id);
+assert.ok(both.includes(notesV1) && both.includes(copy.id), 'both uploads should be listed');
+ok('uploading the same name again keeps both files');
+
+r = await upload(a, 'notes.txt', text('The warranty period for the X200 is now 36 months from purchase.'), notesV1);
 const docs = await list(a.token);
-assert.equal(docs.filter((d) => d.name === 'notes.txt').length, 1);
-assert.ok(!docs.some((d) => d.id === notesV1), 'old version still listed');
-const old = await a.sb.storage.from('docs').list(a.id);
-assert.ok(!old.data?.some((f) => f.name === notesV1), 'old version file still in storage');
-ok('re-upload replaced the old version (row and file gone)');
+assert.ok(!docs.some((d) => d.id === notesV1), 'replaced file still listed');
+assert.ok(docs.some((d) => d.id === copy.id) && docs.some((d) => d.id === r.id), 'other files should stay');
+const oldFiles = await a.sb.storage.from('docs').list(`${a.id}/${notesV1}`);
+assert.deepEqual(oldFiles.data, [], 'replaced file still in storage');
+ok('replace removed the chosen file (row and stored file) and nothing else');
+assert.equal((await call(a.token, `/docs/${copy.id}`, { method: 'DELETE' })).status, 200);
 
 // 4. hard delete removes the row and the stored file
-const del = docs.find((d) => d.name === 'prices.pdf')!;
+const del = docs.find((d) => d.name === 'prices.pdf' && created.some((c) => c.id === d.id))!;
 assert.equal((await call(a.token, `/docs/${del.id}`, { method: 'DELETE' })).status, 200);
 assert.ok(!(await list(a.token)).some((d) => d.id === del.id));
-const left = await a.sb.storage.from('docs').list(a.id);
-assert.ok(!left.data?.some((f) => f.name === del.id), 'deleted file still in storage');
+const left = await a.sb.storage.from('docs').list(`${a.id}/${del.id}`);
+assert.deepEqual(left.data, [], 'deleted file still in storage');
 ok('delete removed the row and the stored file');
 
-// 5. a new attempt with the same name replaces an abandoned one instead of piling up
-const attempt = async () =>
-  ((await (await call(a.token, '/docs', { method: 'POST', body: JSON.stringify({ name: 'zz-retry.txt', size: 5 }) })).json()) as { id: string }).id;
-const first = await attempt();
-const second = await attempt();
-assert.deepEqual((await list(a.token)).filter((d) => d.name === 'zz-retry.txt').map((d) => d.id), [second]);
-assert.notEqual(first, second);
-assert.equal((await call(a.token, `/docs/${second}`, { method: 'DELETE' })).status, 200);
-ok('a repeat upload replaces the unfinished attempt');
+// 5. a replacement must name one of the caller's own files
+const steal = await call(b.token, '/docs', { method: 'POST', body: JSON.stringify({ name: 'x.txt', size: 5, replaces: r.id }) });
+assert.equal(steal.status, 404);
+ok("bob cannot replace alice's file");
 
 // 6. input and auth guards
 assert.equal((await call(a.token, '/docs', { method: 'POST', body: JSON.stringify({ name: 'x.exe', size: 5 }) })).status, 400);
@@ -166,4 +177,5 @@ const emb = await fetch(`${SUPA}/functions/v1/embed`, { method: 'POST', headers:
 assert.equal(emb.status, 401, 'embed must reject the public anon key');
 ok('bad extension 400, no token 401, embed rejects the anon key');
 
+await cleanup();
 console.log(`\nall ${n} checks passed`);

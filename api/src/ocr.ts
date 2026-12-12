@@ -16,7 +16,7 @@ export function ocrBlocks(markdown: string): Block[] {
     .map((t) => ({ kind: t.startsWith('|') ? 'table' : 'text', text: t, lowConfidence: true }));
 }
 
-const TIMEOUT_MS = 180_000; // whole document; leaves room for embedding inside the 300 s function limit
+const TIMEOUT_MS = 120_000; // one batch of pages; a run's budget plus this stays inside the 300 s limit
 
 /**
  * Runs locally (Tesseract inside LiteParse): the file is never sent anywhere. Uploads are untrusted,

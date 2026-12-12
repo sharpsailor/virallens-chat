@@ -1,12 +1,58 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { api } from '@/lib/api';
+import { askDocs, when, type Reply, type Search } from '@/lib/api';
 
-type Citation = { docName: string; page: number; quote: string; lowConfidence: boolean };
-type Reply = { conversationId: string; answered: boolean; answer: string; citations: Citation[]; caution: boolean };
-type Turn = { question: string; reply?: Reply; error?: string };
+type Turn = { question: string; search?: Search; reply?: Reply; error?: string };
 
-export default function Chat({ hasDocs }: { hasDocs?: boolean }) {
+const files = (n: number) => `${n} ${n === 1 ? 'document' : 'documents'}`;
+
+/** The stages of one search, ticking off as they happen. Only real server events: no fake progress. */
+function Steps({ search, docCount }: { search: Search; docCount: number }) {
+  const at = ['searching', 'found', 'reading', 'checking'].indexOf(search.stage);
+  const found = at >= 1;
+  return (
+    <ol className="mt-3 space-y-2 text-muted">
+      <Step done={found}>
+        Searching {files(docCount)} by meaning and by keywords
+      </Step>
+      {found && (
+        <Step done>
+          Picked the {search.passages} closest passages
+          <Sources search={search} />
+        </Step>
+      )}
+      {at >= 2 && <Step done={at >= 3}>Reading them to write an answer</Step>}
+      {at >= 3 && <Step done={false}>Checking every quote against your files</Step>}
+    </ol>
+  );
+}
+
+function Step({ done, children }: { done: boolean; children: React.ReactNode }) {
+  return (
+    <li className="flex gap-2">
+      <span aria-hidden className={done ? 'text-action' : 'motion-safe:animate-pulse'}>
+        {done ? '✓' : '●'}
+      </span>
+      <div className="min-w-0">{children}</div>
+    </li>
+  );
+}
+
+function Sources({ search }: { search: Search }) {
+  return (
+    <ul className="text-sm">
+      {search.sources?.map((s) => (
+        <li key={s.docName + s.uploadedAt} className="truncate">
+          {s.docName}
+          {s.uploadedAt && ` (uploaded ${when(s.uploadedAt)})`}, {s.pages.length === 1 ? 'page' : 'pages'} {s.pages.join(', ')}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export default function Chat({ docCount }: { docCount?: number }) {
+  const hasDocs = docCount === undefined ? undefined : docCount > 0;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState('');
   const [conversationId, setConversationId] = useState<string>();
@@ -25,7 +71,7 @@ export default function Chat({ hasDocs }: { hasDocs?: boolean }) {
     setTurns((ts) => [...ts, { question: q }]);
     const settle = (patch: Partial<Turn>) => setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, ...patch } : t)));
     try {
-      const reply = await api<Reply>('/chat', { method: 'POST', body: JSON.stringify({ question: q, conversationId }) });
+      const reply = await askDocs(q, conversationId, (search) => settle({ search }));
       setConversationId(reply.conversationId);
       settle({ reply });
     } catch (err) {
@@ -51,7 +97,7 @@ export default function Chat({ hasDocs }: { hasDocs?: boolean }) {
           {turns.map((t, i) => (
             <li key={i}>
               <h2 className="text-2xl font-bold leading-snug">{t.question}</h2>
-              {!t.reply && !t.error && <p className="mt-3 text-muted">Searching your documents…</p>}
+              {!t.reply && !t.error && <Steps search={t.search ?? { stage: 'searching' }} docCount={docCount ?? 0} />}
               {t.error && (
                 <p role="alert" className="mt-3 text-danger">
                   {t.error}
@@ -73,13 +119,22 @@ export default function Chat({ hasDocs }: { hasDocs?: boolean }) {
                           <mark>{c.quote}</mark>
                         </blockquote>
                         <p className="mt-2 text-sm text-muted">
-                          {c.docName}, page {c.page}
+                          {c.docName}{c.uploadedAt && ` (uploaded ${when(c.uploadedAt)})`}, page {c.page}
                           {c.lowConfidence && <span className="text-warn"> (may be misread: check the original)</span>}
                         </p>
                       </li>
                     ))}
                   </ul>
                 </>
+              )}
+              {t.reply && t.search?.sources && (
+                <details className="mt-4 text-sm text-muted">
+                  <summary className="cursor-pointer underline underline-offset-4">How this was searched</summary>
+                  <p className="mt-2">
+                    {t.search.passages} closest passages{t.search.closeEnough ? '' : ', none close enough to answer from'}:
+                  </p>
+                  <Sources search={t.search} />
+                </details>
               )}
             </li>
           ))}

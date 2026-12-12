@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, uploadDoc, watchDocs, type Doc } from '@/lib/api';
+import { api, uploadDoc, watchDocs, when, type Doc } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import Chat from './chat';
 import Preview from './preview';
@@ -44,12 +44,12 @@ export default function Home() {
     return () => abort.abort();
   }, [busy, show]);
 
-  async function onFile(file?: File) {
+  async function onFile(file?: File, replaces?: Doc) {
     if (!file || uploading) return;
     setError('');
     setUploading(file.name);
     try {
-      await uploadDoc(file, refresh);
+      await uploadDoc(file, refresh, replaces?.id);
     } catch (e) {
       setError(`${file.name}: ${(e as Error).message}`);
     }
@@ -58,7 +58,7 @@ export default function Home() {
   }
 
   async function remove(doc: Doc) {
-    if (!confirm(`Permanently delete ${doc.name}? Answers that quoted it are deleted too.`)) return;
+    if (!confirm(`Permanently delete ${doc.name}, uploaded ${when(doc.uploadedAt)}? Answers that quoted it are deleted too.`)) return;
     await api(`/docs/${doc.id}`, { method: 'DELETE' }).catch((e) => setError(e.message));
     refresh();
   }
@@ -98,7 +98,7 @@ export default function Home() {
           }}
         >
           <span className="font-semibold text-action">{uploading ? `Uploading ${uploading}…` : 'Add a document'}</span>
-          <span className="block text-sm text-muted">Drop or choose a PDF, TXT or MD file, up to 25 MB and 500 pages</span>
+          <span className="block text-sm text-muted">Drop or choose a PDF, TXT or MD file, up to 25 MB</span>
           <input
             type="file"
             accept=".pdf,.txt,.md"
@@ -106,7 +106,7 @@ export default function Home() {
             disabled={!!uploading}
             onChange={(e) => {
               onFile(e.target.files?.[0]);
-              e.target.value = ''; // lets the same filename be picked again (new version)
+              e.target.value = ''; // lets the same file be picked again
             }}
           />
         </label>
@@ -114,10 +114,9 @@ export default function Home() {
         <details className="text-sm text-muted">
           <summary className="cursor-pointer underline underline-offset-4">What can I upload?</summary>
           <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>Files up to 25 MB and 500 pages.</li>
-            <li>Scanned pages: up to 30 per file, English only, no larger than about A2. Scans can be misread, so check the original.</li>
-            <li>Very long, dense documents may not finish processing. Split them into parts if that happens.</li>
-            <li>Uploading a file with the same name replaces the old version.</li>
+            <li>Files up to 25 MB, 2,000 pages and about 10 million characters. Long files take a few minutes.</li>
+            <li>Scanned pages: up to 300 per file, English only, no larger than about A2. Scans can be misread, so check the original.</li>
+            <li>Every upload is kept as its own file. To swap in a newer version, use Replace.</li>
           </ul>
         </details>
 
@@ -145,15 +144,36 @@ export default function Home() {
                     {d.name}
                   </p>
                 )}
+                <p className="text-sm text-muted">
+                  Uploaded {when(d.uploadedAt)}
+                  {d.replaces && d.status !== 'ready' && '. Replaces an older file once ready'}
+                </p>
                 <p className={`text-sm ${d.status === 'failed' ? 'text-danger' : 'text-muted'}`}>
                   {STATUS[d.status]}
                   {d.status === 'processing' && ` ${d.progress}%`}
                   {d.error && `. ${d.error}`}
                 </p>
               </div>
-              <button className="text-sm text-muted underline underline-offset-4 hover:text-danger" onClick={() => remove(d)}>
-                Delete<span className="sr-only"> {d.name}</span>
-              </button>
+              <div className="flex shrink-0 flex-col items-end gap-1 text-sm text-muted">
+                {(d.status === 'ready' || d.status === 'failed') && (
+                  <label className="cursor-pointer underline underline-offset-4 hover:text-action focus-within:outline-2 focus-within:outline-action">
+                    Replace<span className="sr-only"> {d.name}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.txt,.md"
+                      className="sr-only"
+                      disabled={!!uploading}
+                      onChange={(e) => {
+                        onFile(e.target.files?.[0], d);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                )}
+                <button className="underline underline-offset-4 hover:text-danger" onClick={() => remove(d)}>
+                  Delete<span className="sr-only"> {d.name}</span>
+                </button>
+              </div>
             </li>
           ))}
           {docs?.length === 0 && !uploading && <li className="py-3 text-muted">Nothing here yet. Add a file to start asking.</li>}
@@ -169,7 +189,7 @@ export default function Home() {
 
       {previewing && <Preview key={previewing.id} doc={previewing} onClose={() => setPreviewing(undefined)} />}
 
-      <Chat key={epoch} hasDocs={docs?.some((d) => d.status === 'ready')} />
+      <Chat key={epoch} docCount={docs?.filter((d) => d.status === 'ready').length} />
     </div>
   );
 }

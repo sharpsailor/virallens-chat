@@ -11,6 +11,8 @@ export const env = z
     LLM_MODEL: z.string().default('google/gemma-4-31b-it:free'),
     LLM_DATA_COLLECTION: z.enum(['deny', 'allow']).default('deny'), // 'allow' lets providers retain document passages
     WEB_ORIGIN: z.string().url(),
+    API_URL: z.string().url().default('http://localhost:4000'), // where this API reaches itself, to continue long files
+    RUN_BUDGET_SECONDS: z.coerce.number().positive().default(150), // then a new run takes over (Vercel stops at 300)
     DATABASE_URL: z.string().min(1), // Supabase pooler URL, logging in as app_api
     DATABASE_CA: z.string().optional(), // Supabase CA cert (PEM, newlines may be written as \n) to verify TLS; see README
   })

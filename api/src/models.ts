@@ -14,6 +14,10 @@ export class Document extends Model<InferAttributes<Document>, InferCreationAttr
   declare createdAt: CreationOptional<Date>;
   declare progress: CreationOptional<number>;
   declare updatedAt: CreationOptional<Date>;
+  declare replaces: CreationOptional<string | null>;
+  declare nextPage: CreationOptional<number>;
+  declare ocrPages: CreationOptional<number>;
+  declare resumes: CreationOptional<number>;
 }
 Document.init(
   {
@@ -26,6 +30,10 @@ Document.init(
     createdAt: DataTypes.DATE, // db default now()
     progress: { type: DataTypes.INTEGER, defaultValue: 0 },
     updatedAt: DataTypes.DATE, // db default now(); set explicitly on updates
+    replaces: DataTypes.UUID,
+    nextPage: { type: DataTypes.INTEGER, defaultValue: 1 },
+    ocrPages: { type: DataTypes.INTEGER, defaultValue: 0 },
+    resumes: { type: DataTypes.INTEGER, defaultValue: 0 },
   },
   opts('documents'),
 );

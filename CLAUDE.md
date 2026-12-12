@@ -9,10 +9,10 @@ Monorepo, two separate Vercel projects: `web/` (Next.js + Tailwind) and `api/` (
 - **Untrusted documents:** document text goes in delimited tags, is described as data in the system prompt, and the model has no tools. Never render model output as HTML or auto-loading markdown images/links.
 - **Size/type:** the size in `POST /docs` is client-declared; the bucket enforces limits, and ingest must re-check the real object size and the `%PDF` magic bytes before parsing.
 - **Hard delete:** Storage object first, then `deleteDocument()` in `app.ts` (removes chunks via cascade, and answers that cited the doc).
-- **Ingest runs after the response** (`api/src/ingest.ts`, `waitUntil`). Status and progress live in the `documents` row; `/docs/events` (SSE) reads the DB, never process memory. No progress for 10 minutes = shown as failed.
-- **Versioning:** same filename replaces. A new attempt removes failed/unfinished ones at once; a ready version stays until the new one is ready. Ingest inserts chunks and swaps out the old version in ONE transaction; a failed ingest must leave the old version intact.
+- **Ingest runs after the response** (`api/src/ingest.ts`, `waitUntil`), 10 pages at a time. Chunks are saved as they go (not searchable until `ready`); a run past its time budget calls `/docs/:id/continue`, and `listDocs` restarts a stalled one. Status and progress live in the `documents` row; `/docs/events` (SSE) reads the DB, never process memory. No progress for 10 minutes = shown as failed.
+- **Versioning:** every upload is its own document (same names allowed; stored object = name + upload time, original name in `documents.name`). Only the Replace button (`documents.replaces`) removes an older one, in the same transaction that marks the new one `ready`. A failed ingest must leave the old one intact.
 - **Tables:** table chunks are kept whole with the header repeated and the headings above them prefixed; unsure parses set `low_confidence`.
-- **Scanned pages:** pages with no text go through local OCR (`api/src/ocr.ts`, LiteParse, 30 pages max). All OCR text is `low_confidence`: it can misread digits.
+- **Scanned pages:** pages with no text go through local OCR (`api/src/ocr.ts`, LiteParse, 300 pages max). All OCR text is `low_confidence`: it can misread digits.
 
 - **Logs:** events go through `log()` (ids, counts, timings, status codes only; no file names). Never `console.error(err)` a raw error; use `safeError()` (`api/src/log.ts`). Sequelize errors contain the SQL and its parameters, i.e. document text. Never log document content, questions or answers.
 

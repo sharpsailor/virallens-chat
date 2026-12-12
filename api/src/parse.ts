@@ -10,13 +10,12 @@ type Line = { y: number; h: number; cells: string[] };
 
 const GAP = 12; // x-gap (pdf units) between words that we treat as a column break
 const MIN_TABLE_ROWS = 3;
-// Hostile-input caps: parsing runs inside a request, so bound the work.
-const MAX_PAGES = 500;
+// Hostile-input caps: uploads are untrusted, so bound the work of each batch.
+const MAX_PAGES = 2000;
 const MAX_ITEMS_PAGE = 20_000;
-const MAX_ITEMS_DOC = 300_000;
+const MAX_ITEMS_BATCH = 300_000;
 const MAX_COLS = 30; // wider than this is not a real table; padding rows to it would amplify output
-const MAX_CHARS_DOC = 5_000_000;
-const MAX_OCR_PAGES = 30; // a few seconds each
+const MAX_CHARS_BATCH = 5_000_000;
 const MIN_PAGE_CHARS = 20; // less text than this = probably a scanned image
 const MAX_OCR_AREA = 2_500_000; // square points (about A2): rendering a huge page would exhaust memory
 
@@ -94,50 +93,6 @@ export function itemsToBlocks(items: Item[]): Block[] {
   return blocks;
 }
 
-export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
-  const pdf = await getDocumentProxy(bytes.slice()); // pdf.js takes ownership of its buffer; OCR needs ours
-  const scanned: number[] = [];
-  if (pdf.numPages > MAX_PAGES) throw new UserError(`Too many pages (${MAX_PAGES} max).`);
-  const pages: Page[] = [];
-  let total = 0;
-  let chars = 0;
-  for (let n = 1; n <= pdf.numPages; n++) {
-    const pdfPage = await pdf.getPage(n);
-    const { items } = await pdfPage.getTextContent();
-    total += items.length;
-    if (items.length > MAX_ITEMS_PAGE || total > MAX_ITEMS_DOC) throw new UserError('Document is too complex to process.');
-    const words: Item[] = items.flatMap((it) =>
-      'str' in it ? [{ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || 10 }] : [],
-    );
-    const blocks = itemsToBlocks(words);
-    chars += blocks.reduce((t, b) => t + b.text.length, 0);
-    if (chars > MAX_CHARS_DOC) throw new UserError('Document is too large to process.');
-    if (blocks.reduce((t, b) => t + b.text.length, 0) < MIN_PAGE_CHARS) {
-      const [x0, y0, x1, y1] = pdfPage.view;
-      if ((x1 - x0) * (y1 - y0) > MAX_OCR_AREA) throw new UserError('A scanned page is too large to read.');
-      scanned.push(n);
-    }
-    pages.push({ page: n, blocks });
-  }
-
-  if (scanned.length > MAX_OCR_PAGES) {
-    throw new UserError(`Too many scanned pages (${scanned.length}; ${MAX_OCR_PAGES} max).`);
-  }
-  if (scanned.length) {
-    const read = await ocrPages(bytes, scanned).catch(() => {
-      throw new UserError('Could not read the scanned pages (unreadable, or it took too long).');
-    });
-    for (const n of scanned) {
-      const blocks = read.get(n) ?? [];
-      pages[n - 1].blocks = blocks;
-      chars += blocks.reduce((t, b) => t + b.text.length, 0);
-      if (chars > MAX_CHARS_DOC) throw new UserError('Document is too large to process.');
-    }
-  }
-  if (chars < MIN_PAGE_CHARS) throw new UserError('No readable text found.');
-  return pages;
-}
-
 export function parseText(bytes: Uint8Array): Page[] {
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   const blocks: Block[] = text.split(/\n\s*\n/).map((t) => t.trim()).filter(Boolean).map((t) => ({ kind: 'text', text: t }));
@@ -145,16 +100,78 @@ export function parseText(bytes: Uint8Array): Page[] {
   return [{ page: 1, blocks }]; // plain text has no pages; citations will say page 1
 }
 
+export type Source = {
+  pageCount: number;
+  /** Pages `from`..`to` (1-based, inclusive). `ocr` = how many of them had to be read by OCR. */
+  read(from: number, to: number): Promise<{ pages: Page[]; ocr: number }>;
+};
+
+const unreadable = (e: unknown): never => {
+  if (e instanceof UserError) throw e;
+  throw new UserError('Could not read this PDF (corrupt or password-protected?).');
+};
+
+async function openPdf(bytes: Uint8Array): Promise<Source> {
+  // pdf.js takes ownership of its buffer; OCR needs ours
+  const pdf = await getDocumentProxy(bytes.slice()).catch(unreadable);
+  if (pdf.numPages > MAX_PAGES) throw new UserError(`Too many pages (${MAX_PAGES} max).`);
+
+  async function read(from: number, to: number) {
+    const pages: Page[] = [];
+    const scanned: number[] = [];
+    let total = 0;
+    let chars = 0;
+    const count = (blocks: Block[]) => {
+      chars += blocks.reduce((t, b) => t + b.text.length, 0);
+      if (chars > MAX_CHARS_BATCH) throw new UserError('Document is too large to process.');
+    };
+    for (let n = from; n <= to; n++) {
+      const pdfPage = await pdf.getPage(n);
+      const { items } = await pdfPage.getTextContent();
+      total += items.length;
+      if (items.length > MAX_ITEMS_PAGE || total > MAX_ITEMS_BATCH) throw new UserError('Document is too complex to process.');
+      const words: Item[] = items.flatMap((it) =>
+        'str' in it ? [{ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || 10 }] : [],
+      );
+      const blocks = itemsToBlocks(words);
+      count(blocks);
+      if (blocks.reduce((t, b) => t + b.text.length, 0) < MIN_PAGE_CHARS) {
+        const [x0, y0, x1, y1] = pdfPage.view;
+        if ((x1 - x0) * (y1 - y0) > MAX_OCR_AREA) throw new UserError('A scanned page is too large to read.');
+        scanned.push(n);
+      }
+      pages.push({ page: n, blocks });
+    }
+    if (scanned.length) {
+      const text = await ocrPages(bytes, scanned).catch(() => {
+        throw new UserError('Could not read the scanned pages (unreadable, or it took too long).');
+      });
+      for (const n of scanned) {
+        const blocks = text.get(n) ?? [];
+        pages[n - from].blocks = blocks;
+        count(blocks);
+      }
+    }
+    return { pages, ocr: scanned.length };
+  }
+
+  return { pageCount: pdf.numPages, read: (from, to) => read(from, to).catch(unreadable) };
+}
+
 /** Dispatch by extension; PDFs must also carry the %PDF magic bytes (the extension is client-supplied). */
-export async function parseDocument(name: string, bytes: Uint8Array): Promise<Page[]> {
+export async function openDocument(name: string, bytes: Uint8Array): Promise<Source> {
   if (/\.pdf$/i.test(name)) {
     if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') throw new UserError('Not a valid PDF file.');
-    try {
-      return await parsePdf(bytes);
-    } catch (e) {
-      if (e instanceof UserError) throw e;
-      throw new UserError('Could not read this PDF (corrupt or password-protected?).');
-    }
+    return openPdf(bytes);
   }
-  return parseText(bytes);
+  const pages = parseText(bytes);
+  return { pageCount: 1, read: async () => ({ pages, ocr: 0 }) };
+}
+
+/** The whole document at once. */
+export async function parseDocument(name: string, bytes: Uint8Array): Promise<Page[]> {
+  const source = await openDocument(name, bytes);
+  const { pages } = await source.read(1, source.pageCount);
+  if (!pages.some((p) => p.blocks.length)) throw new UserError('No readable text found.');
+  return pages;
 }
