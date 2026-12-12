@@ -59,8 +59,8 @@ async function complete({ key, url, model }: Api, userMessage: string, timeout: 
 }
 
 /**
- * Asks the first model (OpenRouter by default; Groq, Ollama, vLLM also work via LLM_BASE_URL). Only if that
- * call fails, and a fallback key is set, asks the fallback. A reply the checks reject is not retried.
+ * Asks the first model (OpenRouter by default; Groq, Ollama, vLLM also work via LLM_BASE_URL). Only if it
+ * is out of quota or unavailable, and a fallback key is set, asks the fallback. A reply the checks reject is not retried.
  */
 export async function ask(userMessage: string): Promise<Answer | null> {
   const first = { key: env.LLM_API_KEY, url: env.LLM_BASE_URL, model: env.LLM_MODEL };
@@ -68,7 +68,9 @@ export async function ask(userMessage: string): Promise<Answer | null> {
   try {
     return await complete(first, userMessage, FIRST_TIMEOUT_MS);
   } catch (e) {
-    if (!(e instanceof LlmError)) throw e;
+    // Only for "can't serve you now" (quota, credit, outage, timeout). Any other 4xx, e.g. no provider
+    // meets the data policy, must not send the passages somewhere with looser terms.
+    if (!(e instanceof LlmError) || !(e.status === 402 || e.status === 429 || e.status >= 500)) throw e;
     log('llm fallback', { status: e.status, model: env.LLM_FALLBACK_MODEL });
     return complete({ key: env.LLM_FALLBACK_API_KEY, url: env.LLM_FALLBACK_BASE_URL, model: env.LLM_FALLBACK_MODEL }, userMessage, TIMEOUT_MS);
   }

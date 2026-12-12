@@ -36,5 +36,8 @@ test('the fallback model is asked only when the first call fails', async (t) => 
   assert.deepEqual(asked.splice(0), ['openrouter.ai', 'api.openai.com']);
   firstStatus = 200;
   await ask('q');
+  assert.deepEqual(asked.splice(0), ['openrouter.ai']);
+  firstStatus = 404; // OpenRouter: no provider matches the data policy
+  await assert.rejects(ask('q'), { status: 404 });
   assert.deepEqual(asked, ['openrouter.ai']);
 });

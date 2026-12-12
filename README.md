@@ -154,7 +154,7 @@ cd ../web && vercel deploy --prod
 | `LLM_API_KEY` | empty | Without it, chat cannot answer; everything else works |
 | `LLM_BASE_URL`, `LLM_MODEL` | OpenRouter, `google/gemma-4-31b-it:free` | Any OpenAI-compatible endpoint |
 | `LLM_DATA_COLLECTION` | `deny` | OpenRouter only: route to providers that don't retain your passages |
-| `LLM_FALLBACK_API_KEY` | empty | Turns on the fallback: used when the first call errors, hits its quota or takes over 60 s |
+| `LLM_FALLBACK_API_KEY` | empty | Turns on the fallback: used when the first model is out of quota or credit, has a server error or takes over 60 s |
 | `LLM_FALLBACK_BASE_URL`, `LLM_FALLBACK_MODEL` | OpenAI, `gpt-4.1-mini` | Where the fallback goes |
 | `RUN_BUDGET_SECONDS` | `150` | Processing time before handing over to a new run |
 
