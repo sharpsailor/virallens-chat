@@ -12,6 +12,8 @@ export class Document extends Model<InferAttributes<Document>, InferCreationAttr
   declare status: CreationOptional<'uploading' | 'processing' | 'ready' | 'failed'>;
   declare error: CreationOptional<string | null>;
   declare createdAt: CreationOptional<Date>;
+  declare progress: CreationOptional<number>;
+  declare updatedAt: CreationOptional<Date>;
 }
 Document.init(
   {
@@ -22,6 +24,8 @@ Document.init(
     status: { type: DataTypes.TEXT, defaultValue: 'uploading' },
     error: DataTypes.TEXT,
     createdAt: DataTypes.DATE, // db default now()
+    progress: { type: DataTypes.INTEGER, defaultValue: 0 },
+    updatedAt: DataTypes.DATE, // db default now(); set explicitly on updates
   },
   opts('documents'),
 );

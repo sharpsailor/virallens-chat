@@ -1,11 +1,11 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
-import { api, uploadDoc, type Doc } from '@/lib/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, uploadDoc, watchDocs, type Doc } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import Chat from './chat';
 import Preview from './preview';
 
-const STATUS: Record<Doc['status'], string> = { uploading: 'Uploading…', processing: 'Reading…', ready: 'Ready', failed: 'Failed' };
+const STATUS: Record<Doc['status'], string> = { uploading: 'Uploading…', processing: 'Processing', ready: 'Ready', failed: 'Failed' };
 
 export default function Home() {
   const [open, setOpen] = useState(true); // documents sidebar
@@ -14,22 +14,42 @@ export default function Home() {
   const [uploading, setUploading] = useState('');
   const [dragging, setDragging] = useState(false);
   const [previewing, setPreviewing] = useState<Doc>();
-  // Bumped when documents change: the server deletes answers that cited a removed/replaced file, so drop them here too.
+  // Bumped when a ready document disappears (deleted or replaced): the server deletes answers that cited
+  // it, so the chat drops them too.
   const [epoch, setEpoch] = useState(0);
+  const readyIds = useRef<string[]>([]);
 
-  const refresh = useCallback(() => api<Doc[]>('/docs').then(setDocs).catch((e) => setError(e.message)), []);
+  const show = useCallback((next: Doc[]) => {
+    if (readyIds.current.some((id) => !next.some((d) => d.id === id))) setEpoch((n) => n + 1);
+    readyIds.current = next.filter((d) => d.status === 'ready').map((d) => d.id);
+    setDocs(next);
+  }, []);
+  const refresh = useCallback(() => api<Doc[]>('/docs').then(show).catch((e) => setError(e.message)), [show]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  // Live status while anything is in flight; reconnects if the stream drops. Also covers a page reload.
+  const busy = !!docs?.some((d) => d.status === 'uploading' || d.status === 'processing');
+  useEffect(() => {
+    if (!busy) return;
+    const abort = new AbortController();
+    (async () => {
+      while (!abort.signal.aborted) {
+        await watchDocs(show, abort.signal).catch(() => {});
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    })();
+    return () => abort.abort();
+  }, [busy, show]);
 
   async function onFile(file?: File) {
     if (!file || uploading) return;
     setError('');
     setUploading(file.name);
     try {
-      await uploadDoc(file);
-      if (docs?.some((d) => d.name === file.name)) setEpoch((n) => n + 1);
+      await uploadDoc(file, refresh);
     } catch (e) {
       setError(`${file.name}: ${(e as Error).message}`);
     }
@@ -39,9 +59,7 @@ export default function Home() {
 
   async function remove(doc: Doc) {
     if (!confirm(`Permanently delete ${doc.name}? Answers that quoted it are deleted too.`)) return;
-    await api(`/docs/${doc.id}`, { method: 'DELETE' })
-      .then(() => setEpoch((n) => n + 1))
-      .catch((e) => setError(e.message));
+    await api(`/docs/${doc.id}`, { method: 'DELETE' }).catch((e) => setError(e.message));
     refresh();
   }
 
@@ -79,7 +97,7 @@ export default function Home() {
             onFile(e.dataTransfer.files[0]);
           }}
         >
-          <span className="font-semibold text-action">{uploading ? `Reading ${uploading}…` : 'Add a document'}</span>
+          <span className="font-semibold text-action">{uploading ? `Uploading ${uploading}…` : 'Add a document'}</span>
           <span className="block text-sm text-muted">Drop or choose a PDF, TXT or MD file, up to 25 MB</span>
           <input
             type="file"
@@ -119,6 +137,7 @@ export default function Home() {
                 )}
                 <p className={`text-sm ${d.status === 'failed' ? 'text-danger' : 'text-muted'}`}>
                   {STATUS[d.status]}
+                  {d.status === 'processing' && ` ${d.progress}%`}
                   {d.error && `. ${d.error}`}
                 </p>
               </div>

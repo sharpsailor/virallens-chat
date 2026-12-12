@@ -1,18 +1,16 @@
+import { waitUntil } from '@vercel/functions';
 import cors from 'cors';
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { Op, type Transaction } from 'sequelize';
 import { z } from 'zod';
 import { requireUser } from './auth.js';
 import { buildUserMessage, MIN_SIM, NOT_FOUND, UNVERIFIED, verify, type Verified } from './answer.js';
-import { chunkPages } from './chunk.js';
 import { withUser } from './db.js';
-import { embed, toVector } from './embed.js';
 import { env } from './env.js';
-import { Chunk, Conversation, Document, Message, MessageCitation } from './models.js';
+import { deleteDocument, isStale, listDocs, MAX_BYTES, processDocument } from './ingest.js';
+import { Conversation, Document, Message, MessageCitation } from './models.js';
 import { ask, LlmError } from './llm.js';
 import { log, safeError } from './log.js';
-import { parseDocument, UserError } from './parse.js';
 import { retrieve } from './retrieve.js';
 
 export const app = express();
@@ -30,13 +28,30 @@ app.get('/health', (_req, res) => void res.json({ ok: true }));
 app.use(requireUser);
 
 const ALLOWED = /\.(pdf|txt|md)$/i;
-const MAX_BYTES = 25 * 1024 * 1024;
 
-app.get('/docs', async (req, res) => {
-  const docs = await withUser(req.userId, (t) =>
-    Document.findAll({ attributes: ['id', 'name', 'status', 'error', 'createdAt'], order: [['createdAt', 'DESC']], transaction: t }),
-  );
-  res.json(docs);
+app.get('/docs', async (req, res) => void res.json(await listDocs(req.userId)));
+
+// Server-sent events: pushes the list while anything is being processed, then ends. It reads the
+// database, not process memory, so it works whichever instance is doing the processing.
+app.get('/docs/events', async (req, res) => {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no' });
+  let open = true;
+  res.on('close', () => (open = false));
+  const until = Date.now() + 4 * 60_000; // below the serverless limit; the client reconnects
+  let last = '';
+  try {
+    while (open && Date.now() < until) {
+      const docs = await listDocs(req.userId);
+      const json = JSON.stringify(docs);
+      res.write(json === last ? ': ping\n\n' : `data: ${json}\n\n`);
+      last = json;
+      if (!docs.some((d) => d.status === 'uploading' || d.status === 'processing')) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  } catch (e) {
+    console.error('event stream failed', safeError(e)); // headers are sent: just end, the client retries
+  }
+  res.end();
 });
 
 // Step 1 of upload: register the doc and hand back a signed URL so the browser uploads
@@ -45,6 +60,24 @@ app.post('/docs', async (req, res) => {
   const body = z.object({ name: z.string().min(1).max(200), size: z.number().int().positive() }).parse(req.body);
   if (!ALLOWED.test(body.name)) return void res.status(400).json({ error: 'only .pdf, .txt, .md supported' });
   if (body.size > MAX_BYTES) return void res.status(400).json({ error: 'file too large (25 MB max)' });
+
+  // Same name again = a new attempt. A failed or abandoned one is removed now, so there are never
+  // piles of dead entries; a working version stays until the new one is ready.
+  const same = await withUser(req.userId, (t) =>
+    Document.findAll({ where: { name: body.name }, attributes: ['id', 'status', 'storagePath', 'updatedAt'], transaction: t }),
+  );
+  if (same.some((d) => d.status === 'processing' && !isStale(d))) {
+    return void res.status(409).json({ error: 'A file with this name is still being processed. Wait for it to finish.' });
+  }
+  const dead = same.filter((d) => d.status !== 'ready');
+  if (dead.length) {
+    const rm = await req.sb.storage.from('docs').remove(dead.map((d) => d.storagePath));
+    if (rm.error) throw rm.error;
+    await withUser(req.userId, async (t) => {
+      for (const d of dead) await deleteDocument(d.id, t);
+    });
+    log('dead attempts removed', { count: dead.length });
+  }
 
   const id = randomUUID();
   const path = `${req.userId}/${id}`; // no user-supplied name in the path
@@ -56,86 +89,23 @@ app.post('/docs', async (req, res) => {
   res.json({ id, path, token: signed.data.token });
 });
 
-/** Hard delete in DB: answers that cited the doc go too (their text contains its content); chunks cascade. */
-async function deleteDocument(id: string, transaction: Transaction) {
-  const cites = await MessageCitation.findAll({ where: { documentId: id }, attributes: ['messageId'], transaction });
-  await Message.destroy({ where: { id: cites.map((c) => c.messageId) }, transaction });
-  await Document.destroy({ where: { id }, transaction });
-}
-
-// Step 2: parse -> chunk -> embed -> insert -> swap out older versions of the same name.
-// Runs inside the request (no worker on Vercel). Chunks + swap commit atomically, so a failure
-// leaves any previous version untouched and no half-indexed document.
+// Step 2: the bytes are in Storage. Claim the document, answer at once, and process in the background.
 app.post('/docs/:id/ingest', async (req, res) => {
   const id = z.string().uuid().parse(req.params.id);
   // Atomic claim: only one request can move uploading -> processing (a double ingest gets 409).
   const claim = await withUser(req.userId, async (t) => {
-    const [n] = await Document.update({ status: 'processing' }, { where: { id, status: 'uploading' }, transaction: t });
-    const d = await Document.findByPk(id, { attributes: ['name', 'storagePath', 'status'], transaction: t });
-    return { claimed: n === 1, doc: d };
+    const [n] = await Document.update(
+      { status: 'processing', updatedAt: new Date() },
+      { where: { id, status: 'uploading' }, transaction: t },
+    );
+    return { claimed: n === 1, found: n === 1 || !!(await Document.findByPk(id, { attributes: ['id'], transaction: t })) };
   });
-  if (!claim.doc) return void res.status(404).json({ error: 'not found' });
+  if (!claim.found) return void res.status(404).json({ error: 'not found' });
   if (!claim.claimed) return void res.status(409).json({ error: 'already being processed or finished' });
-  const doc = claim.doc;
 
-  // `stage` says where a failed ingest stopped.
-  let stage = 'download';
-  let since = Date.now();
-  const done = (next: string, fields: Record<string, number> = {}) => {
-    log('ingest step', { doc: id, step: stage, ms: Date.now() - since, ...fields });
-    stage = next;
-    since = Date.now();
-  };
-  try {
-    const file = await req.sb.storage.from('docs').download(doc.storagePath);
-    if (file.error) throw new UserError('Upload not found. Please upload again.');
-    if (file.data.size > MAX_BYTES) throw new UserError('File too large (25 MB max).'); // real size, not the declared one
-    done('parse', { bytes: file.data.size });
-    const pages = await parseDocument(doc.name, new Uint8Array(await file.data.arrayBuffer()));
-    const chunks = chunkPages(pages);
-    if (!chunks.length) throw new UserError('No text could be extracted.');
-    done('embed', {
-      pages: pages.length,
-      chunks: chunks.length,
-      tableChunks: chunks.filter((c) => c.kind === 'table').length,
-      lowConfidence: chunks.filter((c) => c.lowConfidence).length,
-    });
-    const vectors = await embed(req.token, chunks.map((c) => c.content)); // slow: outside any transaction
-    done('save', { vectors: vectors.length });
-
-    const oldPaths = await withUser(req.userId, async (t) => {
-      for (let i = 0; i < chunks.length; i += 100) {
-        await Chunk.bulkCreate(
-          chunks.slice(i, i + 100).map((c, j) => ({
-            documentId: id, userId: req.userId, page: c.page, idx: c.idx, kind: c.kind,
-            lowConfidence: c.lowConfidence, content: c.content, embedding: toVector(vectors[i + j]),
-          })),
-          // returning: false, or Postgres sends every row (text and vector) back to us
-          { transaction: t, returning: false },
-        );
-      }
-      const older = await Document.findAll({
-        where: { userId: req.userId, name: doc.name, id: { [Op.ne]: id } },
-        attributes: ['id', 'storagePath'], transaction: t,
-      });
-      for (const o of older) await deleteDocument(o.id, t);
-      await Document.update({ status: 'ready' }, { where: { id }, transaction: t });
-      return older.map((o) => o.storagePath);
-    });
-
-    if (oldPaths.length) {
-      const rm = await req.sb.storage.from('docs').remove(oldPaths);
-      if (rm.error) console.error('old version files not removed', oldPaths, rm.error.message); // rows are gone; file is orphaned
-    }
-    done('finished', { replaced: oldPaths.length });
-    res.json({ ok: true, chunks: chunks.length, replaced: oldPaths.length });
-  } catch (e) {
-    const msg = e instanceof UserError ? e.message : 'Processing failed. Please try again.';
-    log('ingest failed', { doc: id, step: stage, ms: Date.now() - since });
-    console.error(e instanceof UserError ? `ingest rejected: ${e.message}` : safeError(e));
-    await withUser(req.userId, (t) => Document.update({ status: 'failed', error: msg }, { where: { id }, transaction: t }));
-    res.status(422).json({ error: msg });
-  }
+  // waitUntil keeps a Vercel function alive after the response; elsewhere the promise just runs.
+  waitUntil(processDocument({ userId: req.userId, token: req.token, sb: req.sb }, id));
+  res.status(202).json({ ok: true });
 });
 
 // Preview: short-lived link to the caller's own file. RLS makes other users' ids a 404.

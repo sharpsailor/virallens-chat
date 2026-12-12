@@ -37,7 +37,12 @@ async function upload(u: Awaited<ReturnType<typeof signup>>, name: string, bytes
   );
   assert.ok(!up.error, `storage upload: ${up.error?.message}`);
   const ing = await call(u.token, `/docs/${id}/ingest`, { method: 'POST' });
-  return { id, path, ingest: ing, body: (await ing.json()) as Record<string, unknown> };
+  assert.equal(ing.status, 202, `ingest ${name}: ${await ing.clone().text()}`);
+  // processing happens after the response: follow the event stream until it ends
+  await (await call(u.token, '/docs/events')).text();
+  const doc = (await list(u.token)).find((d) => d.id === id)!;
+  assert.equal(doc.status, 'ready', `${name}: ${JSON.stringify(doc)}`);
+  return { id, path };
 }
 
 const list = async (token: string) => (await (await call(token, '/docs')).json()) as Doc[];
@@ -79,9 +84,8 @@ const b = await signup('b');
 
 // 1. upload + ingest a text file and a PDF with a table
 let r = await upload(a, 'notes.txt', text('The warranty period for the X200 is 24 months from the date of purchase.\n\nReturns are accepted within 30 days.'));
-assert.equal(r.ingest.status, 200, JSON.stringify(r.body));
 const notesV1 = r.id;
-ok(`txt ingested (${r.body.chunks} chunk)`);
+ok('txt ingested in the background');
 
 r = await upload(a, 'prices.pdf', pdf([
   { t: 'Price list for the current quarter, effective January first.', x: 50, y: 700 },
@@ -89,8 +93,7 @@ r = await upload(a, 'prices.pdf', pdf([
   { t: 'Bolt', x: 50, y: 635 }, { t: '10', x: 250, y: 635 }, { t: '1.50', x: 400, y: 635 },
   { t: 'Nut', x: 50, y: 620 }, { t: '20', x: 250, y: 620 }, { t: '0.75', x: 400, y: 620 },
 ]));
-assert.equal(r.ingest.status, 200, JSON.stringify(r.body));
-ok(`pdf ingested (${r.body.chunks} chunks)`);
+ok('pdf ingested in the background');
 // only look at this test's own files: the account may hold others
 assert.deepEqual((await list(a.token)).filter((d) => ['notes.txt', 'prices.pdf'].includes(d.name)).map((d) => d.status).sort(), ['ready', 'ready']);
 ok('alice sees 2 ready documents');
@@ -131,8 +134,6 @@ if (process.env.LLM_API_KEY) {
 
 // 3. new version of the same filename replaces the old one
 r = await upload(a, 'notes.txt', text('The warranty period for the X200 is now 36 months from purchase.'));
-assert.equal(r.ingest.status, 200, JSON.stringify(r.body));
-assert.equal(r.body.replaced, 1);
 const docs = await list(a.token);
 assert.equal(docs.filter((d) => d.name === 'notes.txt').length, 1);
 assert.ok(!docs.some((d) => d.id === notesV1), 'old version still listed');
@@ -148,7 +149,17 @@ const left = await a.sb.storage.from('docs').list(a.id);
 assert.ok(!left.data?.some((f) => f.name === del.id), 'deleted file still in storage');
 ok('delete removed the row and the stored file');
 
-// 5. input and auth guards
+// 5. a new attempt with the same name replaces an abandoned one instead of piling up
+const attempt = async () =>
+  ((await (await call(a.token, '/docs', { method: 'POST', body: JSON.stringify({ name: 'zz-retry.txt', size: 5 }) })).json()) as { id: string }).id;
+const first = await attempt();
+const second = await attempt();
+assert.deepEqual((await list(a.token)).filter((d) => d.name === 'zz-retry.txt').map((d) => d.id), [second]);
+assert.notEqual(first, second);
+assert.equal((await call(a.token, `/docs/${second}`, { method: 'DELETE' })).status, 200);
+ok('a repeat upload replaces the unfinished attempt');
+
+// 6. input and auth guards
 assert.equal((await call(a.token, '/docs', { method: 'POST', body: JSON.stringify({ name: 'x.exe', size: 5 }) })).status, 400);
 assert.equal((await fetch(`${API}/docs`)).status, 401);
 const emb = await fetch(`${SUPA}/functions/v1/embed`, { method: 'POST', headers: { authorization: `Bearer ${ANON}`, 'content-type': 'application/json' }, body: JSON.stringify({ inputs: ['hi'] }) });

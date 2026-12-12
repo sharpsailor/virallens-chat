@@ -31,17 +31,19 @@ async function embedBatch(token: string, inputs: string[], attempt = 0): Promise
   return embeddings;
 }
 
-/** Embeds via the Supabase `embed` edge function (gte-small, 384 dims), as the calling user. Order is kept. */
-export async function embed(token: string, inputs: string[]): Promise<number[][]> {
+/** Embeds via the Supabase `embed` edge function (gte-small, 384 dims), as the calling user. Order is kept. `onDone` gets the running count. */
+export async function embed(token: string, inputs: string[], onDone?: (count: number) => void): Promise<number[][]> {
   const batches: string[][] = [];
   for (let i = 0; i < inputs.length; i += BATCH) batches.push(inputs.slice(i, i + BATCH));
   const out: number[][][] = [];
   let next = 0;
+  let count = 0;
   await Promise.all(
     Array.from({ length: Math.min(PARALLEL, batches.length) }, async () => {
       while (next < batches.length) {
         const i = next++;
         out[i] = await embedBatch(token, batches[i]);
+        onDone?.((count += batches[i].length));
       }
     }),
   );
