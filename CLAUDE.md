@@ -12,7 +12,7 @@ Monorepo, two separate Vercel projects: `web/` (Next.js + Tailwind) and `api/` (
 - **Versioning:** same filename replaces. Ingest inserts chunks and swaps out the old version in ONE transaction; a failed ingest must leave the old version intact.
 - **Tables:** table chunks are kept whole with the header repeated; unsure parses set `low_confidence`.
 
-- **Logs:** never `console.error(err)` a raw error; use `safeError()` (`api/src/log.ts`). Sequelize errors contain the SQL and its parameters, i.e. document text. Never log document content, questions or answers.
+- **Logs:** events go through `log()` (ids, counts, timings, status codes only; no file names). Never `console.error(err)` a raw error; use `safeError()` (`api/src/log.ts`). Sequelize errors contain the SQL and its parameters, i.e. document text. Never log document content, questions or answers.
 
 - **LLM:** any OpenAI-compatible API (`api/src/llm.ts`, OpenRouter by default). No tools for the model; its output is untrusted and must pass `verify()`. `LLM_DATA_COLLECTION=deny` by default so providers don't retain document passages.
 
@@ -27,3 +27,4 @@ Secrets only via env (`.env.example` lists them); never commit real values.
 - **Storage policy matched nothing.** The AI wrote `exists (select 1 from documents d where d.storage_path = name ...)` inside a policy on `storage.objects`. Inside the subquery bare `name` resolves to `documents.name` (the filename), not `objects.name` (the path), so every upload was rejected. It typechecked, looked right in review and a security scan passed it. Caught by the end-to-end smoke test (`npm run smoke`) as a 500 on upload, and the API log showed `new row violates row-level security policy`. Fix: qualify as `objects.name`. Lesson: RLS/policy SQL needs a real run, not a read-through.
 - **Sequelize `update()` on a partial row.** The AI loaded a document with `attributes: [...]` (no `id`) then called `instance.update()`; Sequelize refuses ("no primary key"). Also caught by the smoke test. Replaced with an atomic `UPDATE ... WHERE status='uploading'` (which also blocks double ingest).
 - **Upload MIME type.** `uploadToSignedUrl` ignores the `contentType` option for a Blob and sends the Blob's own type, so `.md` files (empty type in many browsers) would be rejected by the bucket's mime allow-list.
+- **Embedding batch size guessed, never load-tested.** The AI sent 32 chunks per call to the `embed` Edge Function (its input cap). Every test used 1-2 chunks, so all passed; the first real PDF failed with `546 WORKER_RESOURCE_LIMIT`. Caught by the user, confirmed by measuring the hosted function (6 full chunks OK, 8 fail). Now 2 per call, 4 in parallel, splitting on failure. Lesson: test with input the size of a real document.

@@ -91,7 +91,8 @@ r = await upload(a, 'prices.pdf', pdf([
 ]));
 assert.equal(r.ingest.status, 200, JSON.stringify(r.body));
 ok(`pdf ingested (${r.body.chunks} chunks)`);
-assert.deepEqual((await list(a.token)).map((d) => d.status).sort(), ['ready', 'ready']);
+// only look at this test's own files: the account may hold others
+assert.deepEqual((await list(a.token)).filter((d) => ['notes.txt', 'prices.pdf'].includes(d.name)).map((d) => d.status).sort(), ['ready', 'ready']);
 ok('alice sees 2 ready documents');
 
 // 2. isolation: bob sees nothing and cannot touch alice's documents
