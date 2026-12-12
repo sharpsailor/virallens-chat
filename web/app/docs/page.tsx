@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, uploadDoc, type Doc } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import Chat from './chat';
+import Preview from './preview';
 
 const STATUS: Record<Doc['status'], string> = { uploading: 'Uploading…', processing: 'Reading…', ready: 'Ready', failed: 'Failed' };
 
@@ -13,6 +14,7 @@ export default function Docs() {
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState('');
   const [dragging, setDragging] = useState(false);
+  const [previewing, setPreviewing] = useState<Doc>();
   // Bumped when documents change: the server deletes answers that cited a removed/replaced file, so drop them here too.
   const [epoch, setEpoch] = useState(0);
 
@@ -87,9 +89,19 @@ export default function Docs() {
           {docs?.map((d) => (
             <li key={d.id} className="flex items-start justify-between gap-3 py-3">
               <div className="min-w-0">
-                <p className="truncate font-semibold" title={d.name}>
-                  {d.name}
-                </p>
+                {d.status === 'ready' ? (
+                  <button
+                    className="block max-w-full truncate text-left font-semibold hover:text-action hover:underline"
+                    title={`Preview ${d.name}`}
+                    onClick={() => setPreviewing(d)}
+                  >
+                    {d.name}
+                  </button>
+                ) : (
+                  <p className="truncate font-semibold" title={d.name}>
+                    {d.name}
+                  </p>
+                )}
                 <p className={`text-sm ${d.status === 'failed' ? 'text-danger' : 'text-muted'}`}>
                   {STATUS[d.status]}
                   {d.error && `. ${d.error}`}
@@ -110,6 +122,8 @@ export default function Docs() {
           Sign out
         </button>
       </aside>
+
+      {previewing && <Preview key={previewing.id} doc={previewing} onClose={() => setPreviewing(undefined)} />}
 
       <Chat key={epoch} hasDocs={docs?.some((d) => d.status === 'ready')} />
     </div>

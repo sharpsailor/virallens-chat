@@ -110,6 +110,16 @@ app.post('/docs/:id/ingest', async (req, res) => {
   }
 });
 
+// Preview: short-lived link to the caller's own file. RLS makes other users' ids a 404.
+app.get('/docs/:id/url', async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  const doc = await withUser(req.userId, (t) => Document.findByPk(id, { attributes: ['storagePath'], transaction: t }));
+  if (!doc) return void res.status(404).json({ error: 'not found' });
+  const signed = await req.sb.storage.from('docs').createSignedUrl(doc.storagePath, 300);
+  if (signed.error) return void res.status(404).json({ error: 'file not found' });
+  res.json({ url: signed.data.signedUrl });
+});
+
 // Hard delete: Storage object first (a leftover file would be the worst failure), then rows.
 app.delete('/docs/:id', async (req, res) => {
   const id = z.string().uuid().parse(req.params.id);

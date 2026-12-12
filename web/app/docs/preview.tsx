@@ -1,0 +1,56 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { api, type Doc } from '@/lib/api';
+
+export default function Preview({ doc, onClose }: { doc: Doc; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [url, setUrl] = useState('');
+  const [text, setText] = useState<string>();
+  const [error, setError] = useState('');
+  const isPdf = /\.pdf$/i.test(doc.name);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    (async () => {
+      const { url } = await api<{ url: string }>(`/docs/${doc.id}/url`);
+      setUrl(url);
+      if (isPdf) return;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Could not load the file.');
+      setText(await res.text());
+    })().catch((e) => setError(e.message));
+  }, [doc.id, isPdf]);
+
+  return (
+    <dialog
+      ref={dialog}
+      onClose={onClose}
+      aria-label={doc.name}
+      className="m-auto h-[90dvh] w-[min(56rem,95vw)] flex-col rounded-lg border bg-white text-ink backdrop:bg-ink/50 open:flex"
+    >
+      <header className="flex items-center gap-4 border-b px-4 py-3">
+        <h2 className="min-w-0 flex-1 truncate font-bold">{doc.name}</h2>
+        {url && (
+          <a className="text-sm text-action underline underline-offset-4" href={url} target="_blank" rel="noreferrer">
+            Open in new tab
+          </a>
+        )}
+        <button className="text-sm underline underline-offset-4" onClick={() => dialog.current?.close()}>
+          Close
+        </button>
+      </header>
+      {error ? (
+        <p role="alert" className="p-4 text-danger">
+          {error}
+        </p>
+      ) : isPdf && url ? (
+        <iframe src={url} title={doc.name} className="w-full flex-1" />
+      ) : text !== undefined ? (
+        // Uploaded text is untrusted: shown as plain text, never rendered as HTML or markdown.
+        <pre className="quote flex-1 overflow-auto p-5">{text}</pre>
+      ) : (
+        <p className="p-4 text-muted">Loading preview…</p>
+      )}
+    </dialog>
+  );
+}

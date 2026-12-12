@@ -98,7 +98,10 @@ ok('alice sees 2 ready documents');
 assert.deepEqual(await list(b.token), []);
 assert.equal((await call(b.token, `/docs/${notesV1}`, { method: 'DELETE' })).status, 404);
 assert.equal((await call(b.token, `/docs/${notesV1}/ingest`, { method: 'POST' })).status, 404);
-ok("bob sees none of alice's docs; delete and ingest on them return 404");
+assert.equal((await call(b.token, `/docs/${notesV1}/url`)).status, 404);
+const preview = (await (await call(a.token, `/docs/${notesV1}/url`)).json()) as { url: string };
+assert.equal((await fetch(preview.url)).status, 200);
+ok("bob sees none of alice's docs; preview, delete and ingest on them return 404");
 
 // chat: retrieval scoping and refusal (no model needed), grounded answers only if a key is set
 const chat = async (token: string, question: string) => {
