@@ -43,8 +43,8 @@ export async function ask(userMessage: string): Promise<Answer | null> {
       temperature: 0,
       max_tokens: 4000,
       response_format: { type: 'json_object' },
-      // OpenRouter routing: by default only providers that don't retain/train on prompts.
-      provider: { data_collection: env.LLM_DATA_COLLECTION },
+      // OpenRouter routing: by default only providers that don't retain/train on prompts. Other APIs reject the field.
+      ...(env.LLM_BASE_URL.includes('openrouter.ai') && { provider: { data_collection: env.LLM_DATA_COLLECTION } }),
       messages: [
         { role: 'system', content: `${SYSTEM}\n\n${FORMAT}` },
         { role: 'user', content: userMessage },
