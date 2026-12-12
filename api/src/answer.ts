@@ -38,7 +38,7 @@ export function buildUserMessage(hits: Hit[], question: string): string {
   return `<sources>\n${sources}\n</sources>\n\n<question>\n${esc(question)}\n</question>`;
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+export const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 const MIN_QUOTE = 12;
 
 export type Verified =

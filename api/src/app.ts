@@ -7,6 +7,7 @@ import { requireUser } from './auth.js';
 import { buildUserMessage, MIN_SIM, NOT_FOUND, UNVERIFIED, verify, type Verified } from './answer.js';
 import { withUser } from './db.js';
 import { env } from './env.js';
+import { clearHistory, listHistory, uploadLabel } from './history.js';
 import { deleteDocument, listDocs, MAX_BYTES, processDocument } from './ingest.js';
 import { storedName } from './names.js';
 import { Conversation, Document, Message, MessageCitation } from './models.js';
@@ -141,6 +142,14 @@ app.delete('/docs/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/chat', async (req, res) => void res.json(await listHistory(req.userId)));
+
+app.delete('/chat', async (req, res) => {
+  const removed = await clearHistory(req.userId);
+  log('history cleared', { conversations: removed });
+  res.json({ ok: true });
+});
+
 // Retrieve -> refuse if weak -> LLM (grounded, JSON) -> verify every citation -> persist.
 // "A wrong answer is worse than no answer": anything we can't back with a verbatim quote is refused.
 app.post('/chat', async (req, res) => {
@@ -173,10 +182,7 @@ app.post('/chat', async (req, res) => {
   const uploaded = await withUser(req.userId, (t) =>
     Document.findAll({ attributes: ['id', 'name', 'createdAt'], where: { status: 'ready' }, transaction: t }),
   );
-  const uploadedAt = (id: string) => {
-    const doc = uploaded.find((d) => d.id === id);
-    return doc && uploaded.some((d) => d.id !== id && d.name === doc.name) ? doc.createdAt!.toISOString() : undefined;
-  };
+  const uploadedAt = uploadLabel(uploaded);
 
   // the caller's own file names and page numbers (RLS-scoped), so they can see where we looked
   const pagesByDoc = new Map<string, { docName: string; pages: Set<number> }>();

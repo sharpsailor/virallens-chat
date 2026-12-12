@@ -5,6 +5,7 @@ import { chunkPages, type Chunk as Piece } from './chunk.js';
 import { withUser } from './db.js';
 import { embed, toVector } from './embed.js';
 import { env } from './env.js';
+import { turnKey } from './history.js';
 import { log, safeError } from './log.js';
 import { Chunk, Document, Message, MessageCitation } from './models.js';
 import { openDocument, UserError } from './parse.js';
@@ -63,10 +64,20 @@ export async function listDocs(caller: Caller) {
   });
 }
 
-/** Hard delete in DB: answers that cited the doc go too (their text contains its content); chunks cascade. */
+/**
+ * Hard delete in DB: answers that cited the doc go too (their text contains its content), with the
+ * questions that led to them; chunks cascade.
+ */
 export async function deleteDocument(id: string, transaction: Transaction) {
   const cites = await MessageCitation.findAll({ where: { documentId: id }, attributes: ['messageId'], transaction });
-  await Message.destroy({ where: { id: cites.map((c) => c.messageId) }, transaction });
+  const cited = await Message.findAll({ where: { id: cites.map((c) => c.messageId) }, transaction });
+  const turns = new Set(cited.map(turnKey));
+  const nearby = await Message.findAll({
+    attributes: ['id', 'conversationId', 'createdAt'],
+    where: { conversationId: cited.map((m) => m.conversationId) },
+    transaction,
+  });
+  await Message.destroy({ where: { id: nearby.filter((m) => turns.has(turnKey(m))).map((m) => m.id) }, transaction });
   await Document.destroy({ where: { id }, transaction });
 }
 

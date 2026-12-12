@@ -1,9 +1,11 @@
 // The few icons the app needs, drawn on a 24px grid. Decorative: the control around an icon carries its name.
 const PATHS = {
   alert: 'M12 4 2.5 20h19L12 4Zm0 6v4m0 3v.01',
+  chat: 'M4 5h16v11H9l-5 4V5Z',
   check: 'm5 12.5 4.5 4.5L19 7.5',
   chevronLeft: 'm14 6-6 6 6 6',
   chevronRight: 'm10 6 6 6-6 6',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-14v5l3.5 2',
   close: 'm6 6 12 12M18 6 6 18',
   external: 'M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   file: 'M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm7 0v5h5M9 13h6M9 17h4',

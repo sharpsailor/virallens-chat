@@ -2,6 +2,8 @@
 //   npm run smoke      (needs `supabase start`, `supabase functions serve embed`, and `npm run dev`)
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
+import { withUser } from '../src/db.js';
+import { Conversation } from '../src/models.js';
 
 const API = process.env.API_URL ?? 'http://localhost:4000';
 const SUPA = process.env.SUPABASE_URL!;
@@ -28,7 +30,11 @@ const call = (token: string, path: string, init: RequestInit = {}) =>
 
 /** Uploads never overwrite, so the run removes what it added, pass or fail. */
 const created: { token: string; id: string }[] = [];
-const cleanup = () => Promise.all(created.map((d) => call(d.token, `/docs/${d.id}`, { method: 'DELETE' })));
+const conversations: { userId: string; id: string }[] = [];
+const cleanup = async () => {
+  await Promise.all(created.map((d) => call(d.token, `/docs/${d.id}`, { method: 'DELETE' })));
+  for (const c of conversations) await withUser(c.userId, (t) => Conversation.destroy({ where: { id: c.id }, transaction: t }));
+};
 process.setUncaughtExceptionCaptureCallback(async (e) => {
   console.error(e);
   await cleanup();
@@ -80,6 +86,9 @@ function pdf(words: { t: string; x: number; y: number }[]): Uint8Array {
   return text(out);
 }
 
+const history = async (token: string) =>
+  (await (await call(token, '/chat')).json()) as { question: string; reply: { citations: unknown[] } }[];
+
 let n = 0;
 const ok = (msg: string) => console.log(`  ok ${++n}  ${msg}`);
 
@@ -94,7 +103,7 @@ const b = await signup('b');
 
 // 1. upload + ingest a text file and a PDF with a table
 let r = await upload(a, 'notes.txt', text('The warranty period for the X200 is 24 months from the date of purchase.\n\nReturns are accepted within 30 days.'));
-const notesV1 = r.id;
+let notesV1 = r.id;
 ok('txt ingested in the background');
 
 r = await upload(a, 'prices.pdf', pdf([
@@ -118,27 +127,41 @@ assert.equal((await fetch(preview.url)).status, 200);
 ok("bob sees none of alice's docs; preview, delete and ingest on them return 404");
 
 // chat: retrieval scoping and refusal (no model needed), grounded answers only if a key is set
-const chat = async (token: string, question: string) => {
-  const res = await call(token, '/chat', { method: 'POST', body: JSON.stringify({ question }) });
-  return { status: res.status, body: (await res.json()) as { answered?: boolean; citations?: { docName: string }[] } };
+const chat = async (u: typeof a, question: string) => {
+  const res = await call(u.token, '/chat', { method: 'POST', body: JSON.stringify({ question }) });
+  const body = (await res.json()) as { conversationId?: string; answered?: boolean; citations?: { docName: string }[] };
+  if (body.conversationId) conversations.push({ userId: u.id, id: body.conversationId });
+  return { status: res.status, body };
 };
 const q = 'How long is the warranty period for the X200?';
-let c = await chat(b.token, q);
+let c = await chat(b, q);
 assert.equal(c.status, 200);
 assert.equal(c.body.answered, false);
 assert.deepEqual(c.body.citations, []);
 ok("bob asking about alice's document gets a refusal and no citations");
-c = await chat(a.token, 'What is the capital of France?');
+c = await chat(a, 'What is the capital of France?');
 assert.equal(c.body.answered, false);
 ok('off-topic question is refused');
 if (process.env.LLM_API_KEY) {
-  c = await chat(a.token, q);
+  const asked = `${q} (run ${Date.now()})`;
+  c = await chat(a, asked);
   assert.equal(c.status, 200, JSON.stringify(c.body));
   assert.ok(c.body.answered && c.body.citations?.some((x) => x.docName === 'notes.txt'), JSON.stringify(c.body));
   ok('grounded answer cites notes.txt');
+  const turn = async (token: string) => (await history(token)).find((t) => t.question === asked);
+  assert.equal((await turn(a.token))?.reply.citations.length! > 0, true);
+  assert.equal(await turn(b.token), undefined);
+  ok('history keeps the answer for its owner only');
+  // deleting what it quoted removes question and answer
+  const cited = (await list(a.token)).filter((d) => d.name === 'notes.txt' && created.some((x) => x.id === d.id));
+  for (const d of cited) await call(a.token, `/docs/${d.id}`, { method: 'DELETE' });
+  assert.equal(await turn(a.token), undefined);
+  ok('deleting the document removed the question and answer from history');
+  r = await upload(a, 'notes.txt', text('The warranty period for the X200 is 24 months from the date of purchase.'));
+  notesV1 = r.id;
 } else {
   // 502 = retrieval found a relevant passage and got as far as the (unconfigured) model
-  assert.equal((await chat(a.token, q)).status, 502);
+  assert.equal((await chat(a, q)).status, 502);
   ok("alice's on-topic question passes the relevance gate (grounded answer skipped: no LLM_API_KEY)");
 }
 
@@ -177,5 +200,11 @@ const emb = await fetch(`${SUPA}/functions/v1/embed`, { method: 'POST', headers:
 assert.equal(emb.status, 401, 'embed must reject the public anon key');
 ok('bad extension 400, no token 401, embed rejects the anon key');
 
+assert.ok((await history(b.token)).length > 0);
+assert.equal((await call(b.token, '/chat', { method: 'DELETE' })).status, 200);
+assert.deepEqual(await history(b.token), []);
+ok('clear history empties it');
+
 await cleanup();
 console.log(`\nall ${n} checks passed`);
+process.exit(0); // the database pool would otherwise keep the process alive

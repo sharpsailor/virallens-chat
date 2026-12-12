@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { askDocs, when, type Reply, type Search } from '@/lib/api';
+import { api, askDocs, when, type Reply, type Search } from '@/lib/api';
 import Icon from './icons';
 
 type Turn = { question: string; search?: Search; reply?: Reply; error?: string };
@@ -53,6 +53,112 @@ function Sources({ search }: { search: Search }) {
   );
 }
 
+function Answer({ reply }: { reply: Reply }) {
+  return (
+    <>
+      {!reply.answered && (
+        <p className="mt-3 flex gap-3 rounded-md border border-dashed bg-white p-4 text-muted">
+          <Icon name="info" className="mt-0.5 size-5" />
+          {reply.answer}
+        </p>
+      )}
+      {reply.answered && (
+        <>
+          <p className="mt-3 whitespace-pre-wrap">{reply.answer}</p>
+          {reply.caution && (
+            <p className="mt-3 flex gap-2 text-warn">
+              <Icon name="alert" className="mt-1 size-4" />
+              Part of this comes from a table or scanned page that may have been misread. Check the original.
+            </p>
+          )}
+          <ul className="mt-5 space-y-3" aria-label="Sources">
+            {reply.citations.map((c, j) => (
+              <li key={j} className="rounded-md border bg-white p-4">
+                <blockquote className="quote">
+                  <mark>{c.quote}</mark>
+                </blockquote>
+                <p className="mt-2 flex items-center gap-1.5 text-sm text-muted">
+                  <Icon name="file" className="size-4" />
+                  <span>
+                    {c.docName}
+                    {c.uploadedAt && ` (added ${when(c.uploadedAt)})`}, page {c.page}
+                    {c.lowConfidence && <span className="text-warn">. May be misread, check the original.</span>}
+                  </span>
+                </p>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+type Past = { question: string; askedAt: string; reply: Reply };
+
+/** Earlier questions, newest first; each opens to its answer and sources. */
+function History({ onCleared }: { onCleared: () => void }) {
+  const [past, setPast] = useState<Past[]>(); // undefined = loading
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    api<Past[]>('/chat')
+      .then((turns) => setPast(turns.reverse()))
+      .catch((e) => setError(`Couldn't load your history: ${e.message}`));
+  }, []);
+
+  async function clear() {
+    if (!confirm('Delete your whole chat history for good?')) return;
+    try {
+      await api('/chat', { method: 'DELETE' });
+      setPast([]);
+      setError('');
+      onCleared();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-2xl">
+      {error && (
+        <p role="alert" className="mb-4 text-danger">
+          {error}
+        </p>
+      )}
+      {!past && !error && <p className="text-muted">Loading your history…</p>}
+      {past?.length === 0 && <p className="text-muted">No past questions yet.</p>}
+      {!!past?.length && (
+        <>
+          <div className="mb-3 flex items-center justify-between gap-3 text-sm text-muted">
+            <p>Your last {plural(past.length, 'question')}</p>
+            <button className="flex items-center gap-1.5 rounded-md hover:text-danger" onClick={clear}>
+              <Icon name="trash" className="size-4" />
+              Clear history
+            </button>
+          </div>
+          <ul className="space-y-2">
+            {past.map((t, i) => (
+              <li key={t.askedAt + i}>
+                <details className="group rounded-md border bg-white">
+                  <summary className="flex cursor-pointer list-none items-start gap-2 p-3">
+                    <Icon name="chevronRight" className="mt-1 size-4 text-muted group-open:rotate-90" />
+                    <span className="min-w-0 flex-1 font-semibold">{t.question}</span>
+                    <span className="shrink-0 text-sm text-muted">{when(t.askedAt)}</span>
+                  </summary>
+                  <div className="border-t px-4 pb-4">
+                    <Answer reply={t.reply} />
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function Chat({ docCount }: { docCount?: number }) {
   const hasDocs = docCount === undefined ? undefined : docCount > 0;
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -60,6 +166,7 @@ export default function Chat({ docCount }: { docCount?: number }) {
   const [conversationId, setConversationId] = useState<string>();
   const end = useRef<HTMLDivElement>(null);
   const busy = turns.some((t) => !t.reply && !t.error);
+  const [tab, setTab] = useState<'chat' | 'history'>('chat');
 
   useEffect(() => {
     if (turns.length) end.current?.scrollIntoView({ block: 'end' });
@@ -83,7 +190,33 @@ export default function Chat({ docCount }: { docCount?: number }) {
 
   return (
     <main className="flex min-h-[70dvh] min-w-0 flex-1 flex-col lg:min-h-0" aria-label="Chat with your documents">
-      <div className="flex-1 overflow-y-auto px-5 py-8">
+      <nav aria-label="Chat views" className="flex justify-center gap-6 border-b bg-white px-5">
+        {(['chat', 'history'] as const).map((name) => (
+          <button
+            key={name}
+            aria-current={tab === name ? 'page' : undefined}
+            className={`-mb-px flex items-center gap-1.5 border-b-2 py-3 font-semibold ${tab === name ? 'border-action text-action' : 'border-transparent text-muted hover:text-ink'}`}
+            onClick={() => setTab(name)}
+          >
+            <Icon name={name === 'chat' ? 'chat' : 'clock'} className="size-4" />
+            {name === 'chat' ? 'Chat' : 'History'}
+          </button>
+        ))}
+      </nav>
+
+      {tab === 'history' && (
+        <div className="flex-1 overflow-y-auto px-5 py-8">
+          <History
+            onCleared={() => {
+              setTurns([]);
+              setConversationId(undefined);
+            }}
+          />
+        </div>
+      )}
+
+      {/* hidden rather than unmounted: an answer in progress keeps arriving while History is open */}
+      <div className={`flex-1 overflow-y-auto px-5 py-8 ${tab === 'chat' ? '' : 'hidden'}`}>
         {turns.length === 0 && hasDocs !== undefined && (
           <div className="mx-auto max-w-2xl pt-10">
             <Icon name={hasDocs ? 'search' : 'upload'} className="size-10 text-action" />
@@ -106,40 +239,7 @@ export default function Chat({ docCount }: { docCount?: number }) {
                   {t.error}
                 </p>
               )}
-              {t.reply && !t.reply.answered && (
-                <p className="mt-3 flex gap-3 rounded-md border border-dashed bg-white p-4 text-muted">
-                  <Icon name="info" className="mt-0.5 size-5" />
-                  {t.reply.answer}
-                </p>
-              )}
-              {t.reply?.answered && (
-                <>
-                  <p className="mt-3 whitespace-pre-wrap">{t.reply.answer}</p>
-                  {t.reply.caution && (
-                    <p className="mt-3 flex gap-2 text-warn">
-                      <Icon name="alert" className="mt-1 size-4" />
-                      Part of this comes from a table or scanned page that may have been misread. Check the original.
-                    </p>
-                  )}
-                  <ul className="mt-5 space-y-3" aria-label="Sources">
-                    {t.reply.citations.map((c, j) => (
-                      <li key={j} className="rounded-md border bg-white p-4">
-                        <blockquote className="quote">
-                          <mark>{c.quote}</mark>
-                        </blockquote>
-                        <p className="mt-2 flex items-center gap-1.5 text-sm text-muted">
-                          <Icon name="file" className="size-4" />
-                          <span>
-                            {c.docName}
-                            {c.uploadedAt && ` (added ${when(c.uploadedAt)})`}, page {c.page}
-                            {c.lowConfidence && <span className="text-warn">. May be misread, check the original.</span>}
-                          </span>
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
+              {t.reply && <Answer reply={t.reply} />}
               {t.reply && t.search?.sources && (
                 <details className="mt-4 text-sm text-muted">
                   <summary className="flex cursor-pointer list-none items-center gap-1.5 hover:text-ink">
@@ -158,7 +258,7 @@ export default function Chat({ docCount }: { docCount?: number }) {
         <div ref={end} />
       </div>
 
-      <form onSubmit={ask} className="sticky bottom-0 border-t bg-paper px-5 py-4">
+      <form onSubmit={ask} className={`sticky bottom-0 border-t bg-paper px-5 py-4 ${tab === 'chat' ? '' : 'hidden'}`}>
         <div className="mx-auto flex max-w-2xl gap-2">
           <label htmlFor="question" className="sr-only">
             Question
