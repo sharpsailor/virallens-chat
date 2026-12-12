@@ -12,6 +12,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...init.headers,
     },
   });
+  // The server no longer accepts this session (e.g. signed out elsewhere): drop it so the sign-in form shows.
+  if (res.status === 401) await supabase.auth.signOut({ scope: 'local' });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? res.statusText);
   return res.json();
 }
