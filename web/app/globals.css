@@ -1,6 +1,29 @@
 @import "tailwindcss";
 
-/* Tailwind v4 defaults borders to the text colour; use a soft grey instead. */
+@theme {
+  --color-paper: #f6f7f9;
+  --color-ink: #14213d;
+  --color-muted: #5b6478;
+  --color-rule: #d9dee7;
+  --color-action: #2447b8;
+  --color-action-dark: #1a368f;
+  --color-mark: #ffe770; /* highlighter: used ONLY for text quoted from the user's documents */
+  --color-warn: #8a5300;
+  --color-danger: #b42318;
+  --font-sans: var(--font-ui), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-doc), ui-serif, Georgia, serif;
+}
+
 @layer base {
-  *, ::before, ::after { border-color: var(--color-slate-300); }
+  *, ::before, ::after { border-color: var(--color-rule); }
+  body { background: var(--color-paper); color: var(--color-ink); }
+  button:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-action); outline-offset: 2px; }
+}
+
+@layer components {
+  .field { @apply w-full rounded-md border bg-white px-3 py-2.5 placeholder:text-muted/70; }
+  .btn { @apply rounded-md bg-action px-4 py-2.5 font-semibold text-white hover:bg-action-dark disabled:opacity-40 disabled:hover:bg-action; }
+  .quote { @apply font-serif leading-relaxed whitespace-pre-wrap; }
+  .quote mark { @apply bg-mark box-decoration-clone px-0.5 text-ink; }
 }
