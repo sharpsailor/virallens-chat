@@ -4,13 +4,16 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { Op, type Transaction } from 'sequelize';
 import { z } from 'zod';
 import { requireUser } from './auth.js';
+import { buildUserMessage, MIN_SIM, NOT_FOUND, verify, type Verified } from './answer.js';
 import { chunkPages } from './chunk.js';
 import { withUser } from './db.js';
 import { embed, toVector } from './embed.js';
 import { env } from './env.js';
-import { Chunk, Document, Message, MessageCitation } from './models.js';
+import { Chunk, Conversation, Document, Message, MessageCitation } from './models.js';
+import { ask, LlmError } from './llm.js';
 import { safeError } from './log.js';
 import { parseDocument, UserError } from './parse.js';
+import { retrieve } from './retrieve.js';
 
 export const app = express();
 app.use(cors({ origin: env.WEB_ORIGIN }));
@@ -118,8 +121,58 @@ app.delete('/docs/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
-// Retrieve -> refuse if weak -> Claude with citations -> validate citations. TODO.
-app.post('/chat', (_req, res) => void res.status(501).json({ error: 'not implemented' }));
+// Retrieve -> refuse if weak -> LLM (grounded, JSON) -> verify every citation -> persist.
+// "A wrong answer is worse than no answer": anything we can't back with a verbatim quote is refused.
+app.post('/chat', async (req, res) => {
+  const body = z
+    .object({ question: z.string().trim().min(3).max(2000), conversationId: z.string().uuid().optional() })
+    .parse(req.body);
+
+  const hits = await retrieve(req.userId, req.token, body.question);
+  const best = hits.reduce((m, h) => Math.max(m, h.sim), 0);
+
+  let result: Verified;
+  if (!hits.length || best < MIN_SIM) {
+    result = { answered: false, answer: NOT_FOUND }; // no model call: nothing relevant to ground on
+  } else {
+    try {
+      result = verify(await ask(buildUserMessage(hits, body.question)), hits);
+    } catch (e) {
+      if (!(e instanceof LlmError)) throw e;
+      console.error('llm call failed', safeError(e));
+      return void res.status(502).json({ error: 'The answer service is unavailable. Please try again.' });
+    }
+  }
+
+  const conversationId = await withUser(req.userId, async (t) => {
+    let cid = body.conversationId;
+    if (cid) {
+      if (!(await Conversation.findByPk(cid, { attributes: ['id'], transaction: t }))) return null;
+    } else {
+      cid = randomUUID();
+      await Conversation.create({ id: cid, userId: req.userId }, { transaction: t });
+    }
+    await Message.create({ id: randomUUID(), conversationId: cid, userId: req.userId, role: 'user', content: body.question }, { transaction: t });
+    const mid = randomUUID();
+    await Message.create({ id: mid, conversationId: cid, userId: req.userId, role: 'assistant', content: result.answer }, { transaction: t });
+    if (result.answered) {
+      await MessageCitation.bulkCreate(
+        result.citations.map((c) => ({ messageId: mid, documentId: c.documentId, userId: req.userId, page: c.page, quote: c.quote })),
+        { transaction: t },
+      );
+    }
+    return cid;
+  });
+  if (!conversationId) return void res.status(404).json({ error: 'conversation not found' });
+
+  res.json({
+    conversationId,
+    answered: result.answered,
+    answer: result.answer,
+    citations: result.answered ? result.citations.map(({ docName, page, quote, lowConfidence }) => ({ docName, page, quote, lowConfidence })) : [],
+    caution: result.answered ? result.caution : false,
+  });
+});
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad request', issues: err.issues });

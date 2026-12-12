@@ -9,7 +9,6 @@
     "smoke": "tsx --env-file=.env scripts/smoke.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "latest",
     "@supabase/supabase-js": "latest",
     "cors": "^2.8.5",
     "express": "^5.0.0",

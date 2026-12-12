@@ -6,8 +6,10 @@ export const env = z
   .object({
     SUPABASE_URL: z.string().url(),
     SUPABASE_ANON_KEY: z.string().min(1),
-    ANTHROPIC_API_KEY: z.string().min(1),
-    ANTHROPIC_MODEL: z.string().default('claude-opus-5-5'),
+    LLM_API_KEY: z.string().default(''), // empty = /chat answers 503, everything else works
+    LLM_BASE_URL: z.string().url().default('https://openrouter.ai/api/v1'),
+    LLM_MODEL: z.string().default('google/gemma-4-31b-it:free'),
+    LLM_DATA_COLLECTION: z.enum(['deny', 'allow']).default('deny'), // 'allow' lets providers retain document passages
     WEB_ORIGIN: z.string().url(),
     DATABASE_URL: z.string().min(1), // Supabase pooler URL, logging in as app_api
     DATABASE_CA: z.string().optional(), // Supabase CA cert (PEM, newlines may be written as \n) to verify TLS; see README
