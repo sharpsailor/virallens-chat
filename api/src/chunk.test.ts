@@ -48,3 +48,13 @@ test('a table chunk carries the headings above it, and OCR doubt is kept', () =>
   assert.equal(text.lowConfidence, true);
   assert.ok(table.content.startsWith('Married Filing Jointly\n| At least | Amount |'));
 });
+
+test('one section\'s table never leaks into the next, and a heading carries over a page break', () => {
+  const table = (n: number) => ({ kind: 'table' as const, text: `| User | Count |\n| --- | --- |\n| Sam | ${n} |` });
+  const tables = chunkPages([
+    { page: 1, blocks: [{ kind: 'text', text: 'Alpha deal' }, table(7), { kind: 'text', text: 'Beta deal' }, table(3), { kind: 'text', text: 'Gamma deal' }] },
+    { page: 2, blocks: [table(5)] },
+  ]).filter((c) => c.kind === 'table');
+  assert.deepEqual(tables.map((c) => c.content.split('\n')[0]), ['Alpha deal', 'Beta deal', 'Gamma deal']);
+  assert.ok(!tables[1].content.includes('| 7 |'));
+});

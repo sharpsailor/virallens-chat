@@ -43,11 +43,15 @@ export function chunkPages(pages: Page[]): Chunk[] {
   const push = (page: number, kind: Chunk['kind'], lowConfidence: boolean, content: string) =>
     chunks.push({ page, idx: chunks.length, kind, lowConfidence, content });
 
+  // What was just above a table: its title and column headings often sit outside it. Carried across pages,
+  // because a heading can end one page and its table start the next.
+  let lead = '';
+  let afterTable = false; // text following a table opens a new section: the old table must not leak into it
+  const remember = (s: string) => (lead = `${lead}\n${s}`.slice(-LEAD_CHARS).trim());
+
   for (const { page, blocks } of pages) {
     let buf = '';
     let doubtful = false;
-    let lead = ''; // what was just above: column headings often sit outside the table
-    const remember = (s: string) => (lead = `${lead}\n${s}`.slice(-LEAD_CHARS).trim());
     const flush = () => {
       if (buf.trim()) push(page, 'text', doubtful, buf.trim());
       buf = '';
@@ -59,7 +63,10 @@ export function chunkPages(pages: Page[]): Chunk[] {
         // the headings count against the chunk size, so the rows don't fall outside the embedding window
         for (const part of splitTable(b.text, MAX_CHARS - lead.length)) push(page, 'table', !!b.lowConfidence, lead ? `${lead}\n${part}` : part);
         if (b.text.length <= HEADER_TABLE) remember(b.text);
+        afterTable = true;
       } else {
+        if (afterTable) lead = '';
+        afterTable = false;
         for (const para of splitLong(b.text)) {
           if (buf && buf.length + para.length + 2 > MAX_CHARS) flush();
           buf += (buf ? '\n\n' : '') + para;
