@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { Logo } from './icons';
 
-export default function Login() {
+export default function Login({ onCreated }: { onCreated: () => void }) {
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -20,7 +20,10 @@ export default function Login() {
         : await supabase.auth.signUp({ email, password });
     setBusy(false);
     if (error) return setMessage({ text: error.message, error: true });
-    if (!data.session) return setMessage({ text: 'Check your email to confirm your account, then sign in.', error: false });
+    if (mode === 'in') return;
+    if (data.session) return onCreated(); // already signed in with the new details
+    setMode('in');
+    setMessage({ text: 'Your account has been created. Sign in to continue.', error: false });
   }
 
   return (
