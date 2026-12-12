@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": [
+    "hnd1"
+  ],
+  "functions": {
+    "src/app.ts": {
+      "maxDuration": 300,
+      "includeFiles": "{tessdata/**,node_modules/@llamaindex/liteparse/dist/**,node_modules/@llamaindex/liteparse-linux-x64-gnu/**}"
+    }
+  }
+}

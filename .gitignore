@@ -8,3 +8,4 @@ dist
 *.log
 *.tsbuildinfo
 web/AGENTS.md
+api/tessdata/

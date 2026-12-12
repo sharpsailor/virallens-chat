@@ -1,8 +1,10 @@
+import pg from 'pg';
 import { Sequelize, type Transaction } from 'sequelize';
 import { env, isLocalDb } from './env.js';
 
 export const sequelize = new Sequelize(env.DATABASE_URL, {
   dialect: 'postgres',
+  dialectModule: pg, // Sequelize loads pg by name at run time, which Vercel's bundler can't see
   logging: false,
   pool: { max: 3 }, // serverless: many instances, keep each one small
   define: { underscored: true },

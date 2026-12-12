@@ -259,3 +259,5 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (res.headersSent) return void res.end(`data: ${JSON.stringify({ type: 'error', error: 'internal error' })}\n\n`);
   res.status(500).json({ error: 'internal error' }); // never leak internals
 });
+
+export default app; // Vercel picks src/app.ts as the entry point

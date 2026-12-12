@@ -1,4 +1,3 @@
-import { LiteParse } from '@llamaindex/liteparse';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Block } from './chunk.js';
@@ -23,6 +22,8 @@ const TIMEOUT_MS = 120_000; // one batch of pages; a run's budget plus this stay
  * so OCR runs in a worker process that is killed at the deadline.
  */
 export async function ocrPages(bytes: Uint8Array, pageNumbers: number[]): Promise<Map<number, Block[]>> {
+  // loaded only for scanned pages: a native binary that fails to load must not stop the whole API
+  const { LiteParse } = await import('@llamaindex/liteparse');
   const parser = new LiteParse({
     outputFormat: 'markdown',
     targetPages: pageNumbers.join(','),
