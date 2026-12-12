@@ -18,6 +18,7 @@ const MAX_COLS = 30; // wider than this is not a real table; padding rows to it 
 const MAX_CHARS_DOC = 5_000_000;
 const MAX_OCR_PAGES = 30; // a few seconds each
 const MIN_PAGE_CHARS = 20; // less text than this = probably a scanned image
+const MAX_OCR_AREA = 2_500_000; // square points (about A2): rendering a huge page would exhaust memory
 
 /** Group positioned words into lines (same y), then split each line into cells at wide x-gaps. */
 function toLines(items: Item[]): Line[] {
@@ -101,7 +102,8 @@ export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
   let total = 0;
   let chars = 0;
   for (let n = 1; n <= pdf.numPages; n++) {
-    const { items } = await (await pdf.getPage(n)).getTextContent();
+    const pdfPage = await pdf.getPage(n);
+    const { items } = await pdfPage.getTextContent();
     total += items.length;
     if (items.length > MAX_ITEMS_PAGE || total > MAX_ITEMS_DOC) throw new UserError('Document is too complex to process.');
     const words: Item[] = items.flatMap((it) =>
@@ -110,7 +112,11 @@ export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
     const blocks = itemsToBlocks(words);
     chars += blocks.reduce((t, b) => t + b.text.length, 0);
     if (chars > MAX_CHARS_DOC) throw new UserError('Document is too large to process.');
-    if (blocks.reduce((t, b) => t + b.text.length, 0) < MIN_PAGE_CHARS) scanned.push(n);
+    if (blocks.reduce((t, b) => t + b.text.length, 0) < MIN_PAGE_CHARS) {
+      const [x0, y0, x1, y1] = pdfPage.view;
+      if ((x1 - x0) * (y1 - y0) > MAX_OCR_AREA) throw new UserError('A scanned page is too large to read.');
+      scanned.push(n);
+    }
     pages.push({ page: n, blocks });
   }
 
@@ -118,9 +124,14 @@ export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
     throw new UserError(`Too many scanned pages (${scanned.length}; ${MAX_OCR_PAGES} max).`);
   }
   if (scanned.length) {
-    for (const [n, blocks] of await ocrPages(bytes, scanned)) {
+    const read = await ocrPages(bytes, scanned).catch(() => {
+      throw new UserError('Could not read the scanned pages (unreadable, or it took too long).');
+    });
+    for (const n of scanned) {
+      const blocks = read.get(n) ?? [];
       pages[n - 1].blocks = blocks;
       chars += blocks.reduce((t, b) => t + b.text.length, 0);
+      if (chars > MAX_CHARS_DOC) throw new UserError('Document is too large to process.');
     }
   }
   if (chars < MIN_PAGE_CHARS) throw new UserError('No readable text found.');

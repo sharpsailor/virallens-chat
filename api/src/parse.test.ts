@@ -53,3 +53,17 @@ test('an absurdly wide row is not turned into a padded table', () => {
   assert.ok(blocks.every((b) => b.kind === 'text'));
   assert.ok(blocks.reduce((n, b) => n + b.text.length, 0) < 1000);
 });
+
+test('a huge scanned page is rejected before it is rendered', async () => {
+  const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 14400 14400]>>'];
+  let pdf = '%PDF-1.4\n';
+  const at = objs.map((o, i) => {
+    const offset = pdf.length;
+    pdf += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 4\n0000000000 65535 f \n${at.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  pdf += `trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
+  await assert.rejects(parseDocument('huge.pdf', new TextEncoder().encode(pdf)), /too large to read/);
+});

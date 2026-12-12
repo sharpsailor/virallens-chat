@@ -16,14 +16,26 @@ export function ocrBlocks(markdown: string): Block[] {
     .map((t) => ({ kind: t.startsWith('|') ? 'table' : 'text', text: t, lowConfidence: true }));
 }
 
-/** Runs locally (Tesseract inside LiteParse): the file never leaves this process. */
+const TIMEOUT_MS = 180_000; // whole document; leaves room for embedding inside the 300 s function limit
+
+/**
+ * Runs locally (Tesseract inside LiteParse): the file is never sent anywhere. Uploads are untrusted,
+ * so OCR runs in a worker process that is killed at the deadline.
+ */
 export async function ocrPages(bytes: Uint8Array, pageNumbers: number[]): Promise<Map<number, Block[]>> {
   const parser = new LiteParse({
     outputFormat: 'markdown',
     targetPages: pageNumbers.join(','),
     tessdataPath: existsSync(bundled) ? bundled : undefined,
     quiet: true,
+    dpi: 150,
+    poolSize: 1,
+    parseTimeoutMs: TIMEOUT_MS,
   });
-  const result = await parser.parse(Buffer.from(bytes));
-  return new Map(result.pages.map((p) => [p.pageNum, ocrBlocks(p.markdown ?? p.text)]));
+  try {
+    const result = await parser.parse(Buffer.from(bytes));
+    return new Map(result.pages.map((p) => [p.pageNum, ocrBlocks(p.markdown ?? p.text)]));
+  } finally {
+    parser.close();
+  }
 }
