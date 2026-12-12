@@ -4,7 +4,7 @@
 
 ### [▶ Open the live app](https://virallens-chat-web.vercel.app)
 
-Create an account, upload a PDF, text or Markdown file, and ask. **Demo video:** _link to be added_
+Create an account, upload a PDF, text or Markdown file, and ask. **Demo video:** [watch on Google Drive](https://drive.google.com/file/d/11Fog-cl8a1PIEXFTHd3TCtgDZ0jpqGJu/view?usp=sharing)
 
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
