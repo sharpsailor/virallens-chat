@@ -108,7 +108,13 @@ type OnOpen = (c: Citation) => void;
 type Past = { question: string; askedAt: string; reply: Reply };
 
 /** Earlier chats, the most recently used first; each opens to its questions, answers and sources. */
-function History({ currentId, onCleared, onOpen }: { currentId: string; onCleared: () => void; onOpen: OnOpen }) {
+function History({ currentId, busy, onContinue, onCleared, onOpen }: {
+  currentId: string;
+  busy: boolean;
+  onContinue: (id: string, turns: Past[]) => void;
+  onCleared: () => void;
+  onOpen: OnOpen;
+}) {
   const [past, setPast] = useState<Past[]>(); // undefined = loading
   const [error, setError] = useState('');
 
@@ -176,6 +182,18 @@ function History({ currentId, onCleared, onOpen }: { currentId: string; onCleare
                       </li>
                     ))}
                   </ol>
+                  <div className="border-t p-3">
+                    <button
+                      className="btn flex items-center gap-1.5 py-1.5 text-sm"
+                      // the current chat only needs showing; switching to another waits for an answer in progress
+                      disabled={busy && id !== currentId}
+                      title={busy && id !== currentId ? 'Wait for the current answer first' : undefined}
+                      onClick={() => onContinue(id, turns)}
+                    >
+                      <Icon name="chat" className="size-4" />
+                      {id === currentId ? 'Back to this chat' : 'Continue this chat'}
+                    </button>
+                  </div>
                 </details>
               </li>
             ))}
@@ -245,9 +263,19 @@ export default function Chat({ userId, docCount, onOpen }: { userId: string; doc
     setQuestion('');
   }
 
+  /** New questions go on the end of the chat picked from History. */
+  function continueChat(id: string, past: Past[]) {
+    if (id !== session.id) {
+      remember({ id, pending: undefined });
+      setTurns(past);
+      setQuestion('');
+    }
+    setTab('chat');
+  }
+
   useEffect(() => {
-    if (turns.length) end.current?.scrollIntoView({ block: 'end' });
-  }, [turns]);
+    if (turns.length && tab === 'chat') end.current?.scrollIntoView({ block: 'end' });
+  }, [turns, tab]);
 
   async function ask(e: React.FormEvent) {
     e.preventDefault();
@@ -297,7 +325,7 @@ export default function Chat({ userId, docCount, onOpen }: { userId: string; doc
 
       {tab === 'history' && (
         <div className="flex-1 overflow-y-auto px-5 py-8">
-          <History currentId={session.id} onOpen={onOpen} onCleared={newChat} />
+          <History currentId={session.id} busy={busy || restoring} onContinue={continueChat} onOpen={onOpen} onCleared={newChat} />
         </div>
       )}
 
