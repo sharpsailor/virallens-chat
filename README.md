@@ -18,7 +18,7 @@ TODO (ingest → chunk → embed → hybrid retrieve → refuse-if-weak → cite
 TODO
 
 ## What I chose not to build, and why
-TODO (OCR, sharing/teams, streaming, reranker, version history, DOCX)
+TODO (handwriting and non-English OCR, sharing/teams, streaming, reranker, version history, DOCX)
 
 ## Biggest risks
 TODO (table parsing accuracy; gte-small quality on numbers; ingest runs inside a request so huge PDFs can time out; prompt injection is mitigated, not eliminated; Supabase free tier pauses)

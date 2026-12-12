@@ -11,7 +11,8 @@ Monorepo, two separate Vercel projects: `web/` (Next.js + Tailwind) and `api/` (
 - **Hard delete:** Storage object first, then `deleteDocument()` in `app.ts` (removes chunks via cascade, and answers that cited the doc).
 - **Ingest runs after the response** (`api/src/ingest.ts`, `waitUntil`). Status and progress live in the `documents` row; `/docs/events` (SSE) reads the DB, never process memory. No progress for 10 minutes = shown as failed.
 - **Versioning:** same filename replaces. A new attempt removes failed/unfinished ones at once; a ready version stays until the new one is ready. Ingest inserts chunks and swaps out the old version in ONE transaction; a failed ingest must leave the old version intact.
-- **Tables:** table chunks are kept whole with the header repeated; unsure parses set `low_confidence`.
+- **Tables:** table chunks are kept whole with the header repeated and the headings above them prefixed; unsure parses set `low_confidence`.
+- **Scanned pages:** pages with no text go through local OCR (`api/src/ocr.ts`, LiteParse, 30 pages max). All OCR text is `low_confidence`: it can misread digits.
 
 - **Logs:** events go through `log()` (ids, counts, timings, status codes only; no file names). Never `console.error(err)` a raw error; use `safeError()` (`api/src/log.ts`). Sequelize errors contain the SQL and its parameters, i.e. document text. Never log document content, questions or answers.
 

@@ -9,6 +9,7 @@
     "smoke": "tsx --env-file=.env scripts/smoke.ts"
   },
   "dependencies": {
+    "@llamaindex/liteparse": "^2.23.3",
     "@supabase/supabase-js": "latest",
     "@vercel/functions": "^4.0.0",
     "cors": "^2.8.5",

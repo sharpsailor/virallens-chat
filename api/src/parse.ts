@@ -1,5 +1,6 @@
 import { getDocumentProxy } from 'unpdf';
 import type { Block, Page } from './chunk.js';
+import { ocrPages } from './ocr.js';
 
 /** Safe to show to the user as the document's failure reason. */
 export class UserError extends Error {}
@@ -15,6 +16,8 @@ const MAX_ITEMS_PAGE = 20_000;
 const MAX_ITEMS_DOC = 300_000;
 const MAX_COLS = 30; // wider than this is not a real table; padding rows to it would amplify output
 const MAX_CHARS_DOC = 5_000_000;
+const MAX_OCR_PAGES = 30; // a few seconds each
+const MIN_PAGE_CHARS = 20; // less text than this = probably a scanned image
 
 /** Group positioned words into lines (same y), then split each line into cells at wide x-gaps. */
 function toLines(items: Item[]): Line[] {
@@ -91,7 +94,8 @@ export function itemsToBlocks(items: Item[]): Block[] {
 }
 
 export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
-  const pdf = await getDocumentProxy(bytes);
+  const pdf = await getDocumentProxy(bytes.slice()); // pdf.js takes ownership of its buffer; OCR needs ours
+  const scanned: number[] = [];
   if (pdf.numPages > MAX_PAGES) throw new UserError(`Too many pages (${MAX_PAGES} max).`);
   const pages: Page[] = [];
   let total = 0;
@@ -106,9 +110,20 @@ export async function parsePdf(bytes: Uint8Array): Promise<Page[]> {
     const blocks = itemsToBlocks(words);
     chars += blocks.reduce((t, b) => t + b.text.length, 0);
     if (chars > MAX_CHARS_DOC) throw new UserError('Document is too large to process.');
+    if (blocks.reduce((t, b) => t + b.text.length, 0) < MIN_PAGE_CHARS) scanned.push(n);
     pages.push({ page: n, blocks });
   }
-  if (chars < 20 * pages.length) throw new UserError('No readable text found (scanned PDF? OCR is not supported).');
+
+  if (scanned.length > MAX_OCR_PAGES) {
+    throw new UserError(`Too many scanned pages (${scanned.length}; ${MAX_OCR_PAGES} max).`);
+  }
+  if (scanned.length) {
+    for (const [n, blocks] of await ocrPages(bytes, scanned)) {
+      pages[n - 1].blocks = blocks;
+      chars += blocks.reduce((t, b) => t + b.text.length, 0);
+    }
+  }
+  if (chars < MIN_PAGE_CHARS) throw new UserError('No readable text found.');
   return pages;
 }
 

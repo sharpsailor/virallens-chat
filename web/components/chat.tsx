@@ -64,7 +64,7 @@ export default function Chat({ hasDocs }: { hasDocs?: boolean }) {
                 <>
                   <p className="mt-3 whitespace-pre-wrap">{t.reply.answer}</p>
                   {t.reply.caution && (
-                    <p className="mt-3 text-warn">Part of this comes from a table that may have been misread. Check the original.</p>
+                    <p className="mt-3 text-warn">Part of this comes from a table or scanned page that may have been misread. Check the original.</p>
                   )}
                   <ul className="mt-5 space-y-3" aria-label="Sources">
                     {t.reply.citations.map((c, j) => (
@@ -74,7 +74,7 @@ export default function Chat({ hasDocs }: { hasDocs?: boolean }) {
                         </blockquote>
                         <p className="mt-2 text-sm text-muted">
                           {c.docName}, page {c.page}
-                          {c.lowConfidence && <span className="text-warn"> (table read with low confidence)</span>}
+                          {c.lowConfidence && <span className="text-warn"> (may be misread: check the original)</span>}
                         </p>
                       </li>
                     ))}

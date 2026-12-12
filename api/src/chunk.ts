@@ -3,6 +3,8 @@ export type Page = { page: number; blocks: Block[] };
 export type Chunk = { page: number; idx: number; kind: 'text' | 'table'; lowConfidence: boolean; content: string };
 
 const MAX_CHARS = 1800; // ~450 tokens, well inside gte-small's window
+const LEAD_CHARS = 700; // headings carried into a table chunk (a multi-line column header is long)
+const HEADER_TABLE = 500; // a table this small is likely column headings for the next one
 
 /** Hard-splits one oversized string on sentence/space boundaries. */
 function splitLong(s: string): string[] {
@@ -18,18 +20,18 @@ function splitLong(s: string): string[] {
 }
 
 /** Tables stay whole; if too big, split by rows and repeat the header (first 2 markdown lines). */
-function splitTable(md: string): string[] {
-  if (md.length <= MAX_CHARS) return [md];
+function splitTable(md: string, max: number): string[] {
+  if (md.length <= max) return [md];
   const lines = md.split('\n');
   const head = lines.slice(0, 2).join('\n');
   const out: string[] = [];
   let cur = head;
   for (const row of lines.slice(2)) {
-    if (cur.length + row.length + 1 > MAX_CHARS && cur !== head) {
+    if (cur.length + row.length + 1 > max && cur !== head) {
       out.push(cur);
       cur = head;
     }
-    cur += '\n' + row.slice(0, MAX_CHARS); // a single absurd row is truncated rather than dropped silently
+    cur += '\n' + row.slice(0, max); // a single absurd row is truncated rather than dropped silently
   }
   if (cur !== head) out.push(cur);
   return out;
@@ -43,18 +45,26 @@ export function chunkPages(pages: Page[]): Chunk[] {
 
   for (const { page, blocks } of pages) {
     let buf = '';
+    let doubtful = false;
+    let lead = ''; // what was just above: column headings often sit outside the table
+    const remember = (s: string) => (lead = `${lead}\n${s}`.slice(-LEAD_CHARS).trim());
     const flush = () => {
-      if (buf.trim()) push(page, 'text', false, buf.trim());
+      if (buf.trim()) push(page, 'text', doubtful, buf.trim());
       buf = '';
+      doubtful = false;
     };
     for (const b of blocks) {
       if (b.kind === 'table') {
         flush();
-        for (const part of splitTable(b.text)) push(page, 'table', !!b.lowConfidence, part);
+        // the headings count against the chunk size, so the rows don't fall outside the embedding window
+        for (const part of splitTable(b.text, MAX_CHARS - lead.length)) push(page, 'table', !!b.lowConfidence, lead ? `${lead}\n${part}` : part);
+        if (b.text.length <= HEADER_TABLE) remember(b.text);
       } else {
         for (const para of splitLong(b.text)) {
           if (buf && buf.length + para.length + 2 > MAX_CHARS) flush();
           buf += (buf ? '\n\n' : '') + para;
+          doubtful ||= !!b.lowConfidence;
+          remember(para);
         }
       }
     }

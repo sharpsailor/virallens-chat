@@ -34,3 +34,17 @@ test('a table never merges into surrounding text', () => {
   ]);
   assert.deepEqual(c.map((x) => x.kind), ['text', 'table', 'text']);
 });
+
+test('a table chunk carries the headings above it, and OCR doubt is kept', () => {
+  const [text, table] = chunkPages([
+    {
+      page: 1,
+      blocks: [
+        { kind: 'text', text: 'Married Filing Jointly', lowConfidence: true },
+        { kind: 'table', text: '| At least | Amount |\n| --- | --- |\n| 790 | 16 |' },
+      ],
+    },
+  ]);
+  assert.equal(text.lowConfidence, true);
+  assert.ok(table.content.startsWith('Married Filing Jointly\n| At least | Amount |'));
+});
