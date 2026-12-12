@@ -3,9 +3,36 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, uploadDoc, watchDocs, when, type Doc } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import Chat from './chat';
+import Icon, { Logo } from './icons';
 import Preview from './preview';
 
-const STATUS: Record<Doc['status'], string> = { uploading: 'Uploading…', processing: 'Processing', ready: 'Ready', failed: 'Failed' };
+const STATUS: Record<Doc['status'], string> = { uploading: 'Uploading', processing: 'Reading', ready: 'Ready', failed: 'Not added' };
+
+/** A file chooser that looks like whatever is inside it. */
+function FilePicker({ onPick, disabled, label, className, children }: {
+  onPick: (file?: File) => void;
+  disabled: boolean;
+  label: string;
+  className: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className={className} title={label}>
+      {children}
+      <input
+        type="file"
+        accept=".pdf,.txt,.md"
+        className="sr-only"
+        aria-label={label}
+        disabled={disabled}
+        onChange={(e) => {
+          onPick(e.target.files?.[0]);
+          e.target.value = ''; // lets the same file be picked again
+        }}
+      />
+    </label>
+  );
+}
 
 export default function Home() {
   const [open, setOpen] = useState(true); // documents sidebar
@@ -58,34 +85,53 @@ export default function Home() {
   }
 
   async function remove(doc: Doc) {
-    if (!confirm(`Permanently delete ${doc.name}, uploaded ${when(doc.uploadedAt)}? Answers that quoted it are deleted too.`)) return;
+    if (!confirm(`Delete ${doc.name} (added ${when(doc.uploadedAt)}) for good?\n\nAnswers that quoted it are deleted too.`)) return;
     await api(`/docs/${doc.id}`, { method: 'DELETE' }).catch((e) => setError(e.message));
     refresh();
   }
 
+  const count = docs?.length ?? 0;
+  const signOut = () => supabase.auth.signOut();
+
   return (
     <div className="flex min-h-dvh flex-col lg:h-dvh lg:flex-row">
       {!open && (
-        <div className="border-b bg-white p-3 lg:border-b-0 lg:border-r">
+        <nav aria-label="Documents" className="flex items-center gap-2 border-b bg-white p-3 lg:w-16 lg:flex-col lg:border-b-0 lg:border-r">
+          <Logo />
+          <button className="icon-btn lg:mt-3" aria-label="Show documents" title="Show documents" aria-expanded={false} onClick={() => setOpen(true)}>
+            <Icon name="chevronRight" className="size-5 rotate-90 lg:rotate-0" />
+          </button>
+          <FilePicker onPick={onFile} disabled={!!uploading} label="Upload a document" className="icon-btn bg-action text-white hover:bg-action-dark hover:text-white">
+            <Icon name="upload" />
+          </FilePicker>
           <button
-            className="font-semibold text-action lg:[writing-mode:vertical-rl]"
-            aria-expanded={false}
+            className="icon-btn relative"
+            aria-label={`Your documents: ${count}`}
+            title={`Your documents: ${count}`}
             onClick={() => setOpen(true)}
           >
-            Show documents{docs ? ` (${docs.length})` : ''}
+            <Icon name="files" />
+            {count > 0 && (
+              <span aria-hidden className="absolute -right-1 -top-1 min-w-4 rounded-full bg-ink px-1 text-center text-[11px] leading-4 text-white">
+                {count}
+              </span>
+            )}
           </button>
-        </div>
+          <button className="icon-btn ml-auto lg:ml-0 lg:mt-auto" aria-label="Sign out" title="Sign out" onClick={signOut}>
+            <Icon name="signOut" />
+          </button>
+        </nav>
       )}
-      <aside className={`${open ? 'flex' : 'hidden'} flex-col gap-4 border-b bg-white p-5 lg:w-80 lg:shrink-0 lg:border-b-0 lg:border-r`}>
-        <div className="flex items-center justify-between gap-3">
-          <h1 className="text-xl font-bold">Your documents</h1>
-          <button className="text-sm text-muted underline underline-offset-4" aria-expanded={true} onClick={() => setOpen(false)}>
-            Hide
+      <aside className={`${open ? 'flex' : 'hidden'} min-h-0 flex-col gap-4 border-b bg-white p-4 lg:w-84 lg:shrink-0 lg:border-b-0 lg:border-r`}>
+        <div className="flex items-center gap-3">
+          <Logo />
+          <h1 className="flex-1 text-xl font-bold">Documents</h1>
+          <button className="icon-btn" aria-label="Hide documents" title="Hide documents" aria-expanded={true} onClick={() => setOpen(false)}>
+            <Icon name="chevronLeft" className="size-5 rotate-90 lg:rotate-0" />
           </button>
         </div>
 
-        <label
-          className={`block cursor-pointer rounded-lg border-2 border-dashed p-4 text-center focus-within:outline-2 focus-within:outline-action ${dragging ? 'border-action bg-paper' : ''}`}
+        <div
           onDragOver={(e) => {
             e.preventDefault();
             setDragging(true);
@@ -97,92 +143,86 @@ export default function Home() {
             onFile(e.dataTransfer.files[0]);
           }}
         >
-          <span className="font-semibold text-action">{uploading ? `Uploading ${uploading}…` : 'Add a document'}</span>
-          <span className="block text-sm text-muted">Drop or choose a PDF, TXT or MD file, up to 25 MB</span>
-          <input
-            type="file"
-            accept=".pdf,.txt,.md"
-            className="sr-only"
+          <FilePicker
+            onPick={onFile}
             disabled={!!uploading}
-            onChange={(e) => {
-              onFile(e.target.files?.[0]);
-              e.target.value = ''; // lets the same file be picked again
-            }}
-          />
-        </label>
+            label="Upload a document"
+            className={`flex cursor-pointer flex-col items-center gap-1 rounded-lg border-2 border-dashed p-4 text-center hover:border-action focus-within:outline-2 focus-within:outline-action ${dragging ? 'border-action bg-paper' : ''}`}
+          >
+            <Icon name="upload" className="size-6 text-action" />
+            <span className="max-w-full truncate font-semibold text-action">{uploading ? `Uploading ${uploading}` : 'Upload a document'}</span>
+            <span className="text-sm text-muted">Drop it here or click to choose. PDF, TXT or Markdown, up to 25 MB.</span>
+          </FilePicker>
+        </div>
 
         <details className="text-sm text-muted">
-          <summary className="cursor-pointer underline underline-offset-4">What can I upload?</summary>
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 hover:text-ink">
+            <Icon name="info" className="size-4" />
+            File limits and tips
+          </summary>
           <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>Files up to 25 MB, 2,000 pages and about 10 million characters. Long files take a few minutes.</li>
-            <li>Scanned pages: up to 300 per file, English only, no larger than about A2. Scans can be misread, so check the original.</li>
-            <li>Every upload is kept as its own file. To swap in a newer version, use Replace.</li>
+            <li>Up to 25 MB, 2,000 pages or about 10 million characters per file. Long files take a few minutes.</li>
+            <li>Scanned pages are read automatically: English only, up to 300 per file. Check numbers against the original.</li>
+            <li>Uploading a file again adds a second copy. To swap in a newer version, use the replace button.</li>
           </ul>
         </details>
 
         {error && (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="flex gap-2 text-sm text-danger">
+            <Icon name="alert" className="size-4" />
             {error}
           </p>
         )}
 
-        <ul className="min-h-0 flex-1 divide-y overflow-y-auto">
+        <ul aria-label="Your documents" className="min-h-0 flex-1 divide-y overflow-y-auto">
           {!docs && !error && <li className="py-3 text-muted">Loading your documents…</li>}
           {docs?.map((d) => (
-            <li key={d.id} className="flex items-start justify-between gap-3 py-3">
-              <div className="min-w-0">
+            <li key={d.id} className="flex items-start gap-2 py-3">
+              <Icon name="file" className={`mt-0.5 size-5 ${d.status === 'failed' ? 'text-danger' : 'text-action'}`} />
+              <div className="min-w-0 flex-1">
                 {d.status === 'ready' ? (
                   <button
-                    className="block max-w-full truncate text-left font-semibold hover:text-action hover:underline"
+                    className="block max-w-full truncate text-left font-semibold leading-snug hover:text-action hover:underline"
                     title={`Preview ${d.name}`}
                     onClick={() => setPreviewing(d)}
                   >
                     {d.name}
                   </button>
                 ) : (
-                  <p className="truncate font-semibold" title={d.name}>
+                  <p className="truncate font-semibold leading-snug" title={d.name}>
                     {d.name}
                   </p>
                 )}
-                <p className="text-sm text-muted">
-                  Uploaded {when(d.uploadedAt)}
-                  {d.replaces && d.status !== 'ready' && '. Replaces an older file once ready'}
-                </p>
-                <p className={`text-sm ${d.status === 'failed' ? 'text-danger' : 'text-muted'}`}>
-                  {STATUS[d.status]}
-                  {d.status === 'processing' && ` ${d.progress}%`}
-                  {d.error && `. ${d.error}`}
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1 text-sm text-muted">
-                {(d.status === 'ready' || d.status === 'failed') && (
-                  <label className="cursor-pointer underline underline-offset-4 hover:text-action focus-within:outline-2 focus-within:outline-action">
-                    Replace<span className="sr-only"> {d.name}</span>
-                    <input
-                      type="file"
-                      accept=".pdf,.txt,.md"
-                      className="sr-only"
-                      disabled={!!uploading}
-                      onChange={(e) => {
-                        onFile(e.target.files?.[0], d);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
+                <p className="text-sm text-muted">Added {when(d.uploadedAt)}</p>
+                {d.status !== 'ready' && (
+                  <p className={`text-sm ${d.status === 'failed' ? 'text-danger' : 'text-muted'}`}>
+                    {STATUS[d.status]}
+                    {d.status === 'processing' && ` ${d.progress}%`}
+                    {d.error && `. ${d.error}`}
+                    {d.replaces && d.status !== 'failed' && '. The old version stays until this is ready.'}
+                  </p>
                 )}
-                <button className="underline underline-offset-4 hover:text-danger" onClick={() => remove(d)}>
-                  Delete<span className="sr-only"> {d.name}</span>
+                {d.status === 'processing' && (
+                  <progress className="progress mt-1" max={100} value={d.progress} aria-label={`Reading ${d.name}`} />
+                )}
+              </div>
+              <div className="flex shrink-0">
+                {(d.status === 'ready' || d.status === 'failed') && (
+                  <FilePicker onPick={(f) => onFile(f, d)} disabled={!!uploading} label={`Replace ${d.name} with a newer file`} className="icon-btn size-8">
+                    <Icon name="replace" className="size-4" />
+                  </FilePicker>
+                )}
+                <button className="icon-btn size-8 hover:text-danger" aria-label={`Delete ${d.name}`} title={`Delete ${d.name}`} onClick={() => remove(d)}>
+                  <Icon name="trash" className="size-4" />
                 </button>
               </div>
             </li>
           ))}
-          {docs?.length === 0 && !uploading && <li className="py-3 text-muted">Nothing here yet. Add a file to start asking.</li>}
+          {docs?.length === 0 && !uploading && <li className="py-3 text-muted">No documents yet.</li>}
         </ul>
 
-        <button
-          className="self-start text-sm text-muted underline underline-offset-4"
-          onClick={() => supabase.auth.signOut()}
-        >
+        <button className="flex items-center gap-2 self-start rounded-md text-sm text-muted hover:text-ink" onClick={signOut}>
+          <Icon name="signOut" className="size-4" />
           Sign out
         </button>
       </aside>

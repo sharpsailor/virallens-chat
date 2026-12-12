@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { Logo } from './icons';
 
 export default function Login() {
   const [mode, setMode] = useState<'in' | 'up'>('in');
@@ -25,12 +26,15 @@ export default function Login() {
   return (
     <main className="mx-auto grid min-h-dvh max-w-6xl items-center gap-12 px-6 py-10 lg:grid-cols-[1.2fr_1fr]">
       <section>
+        <div className="mb-6">
+          <Logo />
+        </div>
         <h1 className="max-w-xl text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
           Ask your documents. Check every answer.
         </h1>
         <p className="mt-4 max-w-lg text-lg text-muted">
-          Upload contracts, policies or manuals. Each answer shows the exact passage it came from, and if your documents
-          don&apos;t say, it tells you so.
+          Upload contracts, policies or manuals and ask in plain words. Every answer shows the passage it came from. If your
+          documents don&apos;t say, you&apos;re told that instead.
         </p>
         <figure className="mt-8 max-w-lg rounded-lg border bg-white p-5">
           <p className="font-semibold">Can I return it after three weeks?</p>
@@ -66,7 +70,7 @@ export default function Login() {
           </p>
         )}
         <button className="btn w-full" disabled={busy}>
-          {busy ? 'One moment…' : mode === 'in' ? 'Sign in' : 'Create account'}
+          {busy ? 'Just a moment…' : mode === 'in' ? 'Sign in' : 'Create account'}
         </button>
         <button
           type="button"

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { api, type Doc } from '@/lib/api';
+import Icon from './icons';
 
 export default function Preview({ doc, onClose }: { doc: Doc; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -28,15 +29,16 @@ export default function Preview({ doc, onClose }: { doc: Doc; onClose: () => voi
       aria-label={doc.name}
       className="m-auto h-[90dvh] w-[min(56rem,95vw)] flex-col rounded-lg border bg-white text-ink backdrop:bg-ink/50 open:flex"
     >
-      <header className="flex items-center gap-4 border-b px-4 py-3">
+      <header className="flex items-center gap-2 border-b px-4 py-2">
+        <Icon name="file" className="size-5 text-action" />
         <h2 className="min-w-0 flex-1 truncate font-bold">{doc.name}</h2>
         {url && (
-          <a className="text-sm text-action underline underline-offset-4" href={url} target="_blank" rel="noreferrer">
-            Open in new tab
+          <a className="icon-btn" href={url} target="_blank" rel="noreferrer" aria-label="Open in a new tab" title="Open in a new tab">
+            <Icon name="external" />
           </a>
         )}
-        <button className="text-sm underline underline-offset-4" onClick={() => dialog.current?.close()}>
-          Close
+        <button className="icon-btn" aria-label="Close preview" title="Close preview" onClick={() => dialog.current?.close()}>
+          <Icon name="close" />
         </button>
       </header>
       {error ? (

@@ -24,6 +24,12 @@
 @layer components {
   .field { @apply w-full rounded-md border bg-white px-3 py-2.5 placeholder:text-muted/70; }
   .btn { @apply rounded-md bg-action px-4 py-2.5 font-semibold text-white hover:bg-action-dark disabled:opacity-40 disabled:hover:bg-action; }
+  /* square icon-only control; always give it aria-label and title */
+  .icon-btn { @apply grid size-9 cursor-pointer place-items-center rounded-md text-muted hover:bg-paper hover:text-ink focus-within:outline-2 focus-within:outline-action; }
+  .progress { @apply h-1.5 w-full appearance-none overflow-hidden rounded-full bg-rule; }
+  .progress::-webkit-progress-bar { @apply bg-rule; }
+  .progress::-webkit-progress-value { @apply bg-action; }
+  .progress::-moz-progress-bar { @apply bg-action; }
   .quote { @apply font-serif leading-relaxed whitespace-pre-wrap; }
   .quote mark { @apply bg-mark box-decoration-clone px-0.5 text-ink; }
 }

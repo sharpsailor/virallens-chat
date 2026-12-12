@@ -1,28 +1,27 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { askDocs, when, type Reply, type Search } from '@/lib/api';
+import Icon from './icons';
 
 type Turn = { question: string; search?: Search; reply?: Reply; error?: string };
 
-const files = (n: number) => `${n} ${n === 1 ? 'document' : 'documents'}`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** The stages of one search, ticking off as they happen. Only real server events: no fake progress. */
 function Steps({ search, docCount }: { search: Search; docCount: number }) {
   const at = ['searching', 'found', 'reading', 'checking'].indexOf(search.stage);
   const found = at >= 1;
   return (
-    <ol className="mt-3 space-y-2 text-muted">
-      <Step done={found}>
-        Searching {files(docCount)} by meaning and by keywords
-      </Step>
+    <ol className="mt-4 space-y-2 rounded-md border bg-white p-4 text-muted">
+      <Step done={found}>{found ? 'Searched' : 'Searching'} {plural(docCount, 'document')}</Step>
       {found && (
         <Step done>
-          Picked the {search.passages} closest passages
-          <Sources search={search} />
+          {search.closeEnough ? `Found ${plural(search.passages!, 'related passage')}` : 'Nothing closely related found'}
+          {search.closeEnough && <Sources search={search} />}
         </Step>
       )}
-      {at >= 2 && <Step done={at >= 3}>Reading them to write an answer</Step>}
-      {at >= 3 && <Step done={false}>Checking every quote against your files</Step>}
+      {at >= 2 && <Step done={at >= 3}>Writing the answer</Step>}
+      {at >= 3 && <Step done={false}>Checking each quote against your files</Step>}
     </ol>
   );
 }
@@ -30,21 +29,24 @@ function Steps({ search, docCount }: { search: Search; docCount: number }) {
 function Step({ done, children }: { done: boolean; children: React.ReactNode }) {
   return (
     <li className="flex gap-2">
-      <span aria-hidden className={done ? 'text-action' : 'motion-safe:animate-pulse'}>
-        {done ? '✓' : '●'}
+      <span aria-hidden className="grid h-6 w-5 shrink-0 place-items-center">
+        {done ? <Icon name="check" className="size-4 text-action" /> : <span className="size-2 rounded-full bg-action motion-safe:animate-pulse" />}
       </span>
-      <div className="min-w-0">{children}</div>
+      <div className="min-w-0 flex-1">{children}</div>
     </li>
   );
 }
 
 function Sources({ search }: { search: Search }) {
   return (
-    <ul className="text-sm">
+    <ul className="mt-1 space-y-1 text-sm">
       {search.sources?.map((s) => (
-        <li key={s.docName + s.uploadedAt} className="truncate">
-          {s.docName}
-          {s.uploadedAt && ` (uploaded ${when(s.uploadedAt)})`}, {s.pages.length === 1 ? 'page' : 'pages'} {s.pages.join(', ')}
+        <li key={s.docName + s.uploadedAt} className="flex items-center gap-1.5">
+          <Icon name="file" className="size-4" />
+          <span className="min-w-0 truncate">
+            {s.docName}
+            {s.uploadedAt && ` (added ${when(s.uploadedAt)})`}, {s.pages.length === 1 ? 'page' : 'pages'} {s.pages.join(', ')}
+          </span>
         </li>
       ))}
     </ul>
@@ -84,11 +86,12 @@ export default function Chat({ docCount }: { docCount?: number }) {
       <div className="flex-1 overflow-y-auto px-5 py-8">
         {turns.length === 0 && hasDocs !== undefined && (
           <div className="mx-auto max-w-2xl pt-10">
-            <h2 className="text-3xl font-bold tracking-tight">{hasDocs ? 'What do you need to know?' : 'Start with a document'}</h2>
+            <Icon name={hasDocs ? 'search' : 'upload'} className="size-10 text-action" />
+            <h2 className="mt-4 text-3xl font-bold tracking-tight">{hasDocs ? 'What would you like to know?' : 'Upload your first document'}</h2>
             <p className="mt-3 text-muted">
               {hasDocs
-                ? 'Answers come only from your files, with the passage highlighted so you can check it. Ask one complete question at a time.'
-                : 'Add a PDF or text file, then ask about it here.'}
+                ? 'Answers come only from your documents, with the supporting passage highlighted so you can check it. Write each question in full, as earlier ones are not carried over.'
+                : 'Add a PDF or text file on the left, then ask questions about it here.'}
             </p>
           </div>
         )}
@@ -104,13 +107,19 @@ export default function Chat({ docCount }: { docCount?: number }) {
                 </p>
               )}
               {t.reply && !t.reply.answered && (
-                <p className="mt-3 rounded-md border border-dashed bg-white p-4 text-muted">{t.reply.answer}</p>
+                <p className="mt-3 flex gap-3 rounded-md border border-dashed bg-white p-4 text-muted">
+                  <Icon name="info" className="mt-0.5 size-5" />
+                  {t.reply.answer}
+                </p>
               )}
               {t.reply?.answered && (
                 <>
                   <p className="mt-3 whitespace-pre-wrap">{t.reply.answer}</p>
                   {t.reply.caution && (
-                    <p className="mt-3 text-warn">Part of this comes from a table or scanned page that may have been misread. Check the original.</p>
+                    <p className="mt-3 flex gap-2 text-warn">
+                      <Icon name="alert" className="mt-1 size-4" />
+                      Part of this comes from a table or scanned page that may have been misread. Check the original.
+                    </p>
                   )}
                   <ul className="mt-5 space-y-3" aria-label="Sources">
                     {t.reply.citations.map((c, j) => (
@@ -118,9 +127,13 @@ export default function Chat({ docCount }: { docCount?: number }) {
                         <blockquote className="quote">
                           <mark>{c.quote}</mark>
                         </blockquote>
-                        <p className="mt-2 text-sm text-muted">
-                          {c.docName}{c.uploadedAt && ` (uploaded ${when(c.uploadedAt)})`}, page {c.page}
-                          {c.lowConfidence && <span className="text-warn"> (may be misread: check the original)</span>}
+                        <p className="mt-2 flex items-center gap-1.5 text-sm text-muted">
+                          <Icon name="file" className="size-4" />
+                          <span>
+                            {c.docName}
+                            {c.uploadedAt && ` (added ${when(c.uploadedAt)})`}, page {c.page}
+                            {c.lowConfidence && <span className="text-warn">. May be misread, check the original.</span>}
+                          </span>
                         </p>
                       </li>
                     ))}
@@ -129,9 +142,12 @@ export default function Chat({ docCount }: { docCount?: number }) {
               )}
               {t.reply && t.search?.sources && (
                 <details className="mt-4 text-sm text-muted">
-                  <summary className="cursor-pointer underline underline-offset-4">How this was searched</summary>
+                  <summary className="flex cursor-pointer list-none items-center gap-1.5 hover:text-ink">
+                    <Icon name="search" className="size-4" />
+                    Where I looked
+                  </summary>
                   <p className="mt-2">
-                    {t.search.passages} closest passages{t.search.closeEnough ? '' : ', none close enough to answer from'}:
+                    {plural(t.search.passages ?? 0, 'passage')} compared{t.search.closeEnough ? '' : ', none close enough to answer from'}
                   </p>
                   <Sources search={t.search} />
                 </details>
@@ -150,14 +166,15 @@ export default function Chat({ docCount }: { docCount?: number }) {
           <input
             id="question"
             className="field"
-            placeholder={hasDocs === false ? 'Add a document first' : 'Ask a question about your documents'}
+            placeholder={hasDocs === false ? 'Upload a document to start asking' : 'Ask a question about your documents'}
             maxLength={2000}
             disabled={!hasDocs}
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
           />
-          <button className="btn" disabled={busy || !hasDocs || question.trim().length < 3}>
+          <button className="btn flex items-center gap-1.5" disabled={busy || !hasDocs || question.trim().length < 3}>
             Ask
+            <Icon name="send" className="size-4" />
           </button>
         </div>
       </form>
