@@ -13,3 +13,9 @@ test('accepts fenced JSON and rejects anything that is not the expected shape', 
   assert.deepEqual(parseAnswer('```json\n' + JSON.stringify(good) + '\n```'), good);
   for (const bad of ['no json here', '{"answer":"a"}', '{broken', undefined]) assert.equal(parseAnswer(bad), null);
 });
+
+test('a reply that leaves out "answerable" is still read', async () => {
+  const { parseAnswer } = await import('./llm.js');
+  const reply = { answer: 'a', citations: [{ source: 'S1', quote: 'q' }] };
+  assert.deepEqual(parseAnswer(JSON.stringify(reply)), { answerable: true, ...reply });
+});

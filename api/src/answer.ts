@@ -11,7 +11,7 @@ export const UNVERIFIED = "I couldn't verify an answer against your documents, s
 
 /** What the model must return. Sources are referenced by alias (S1, S2...), never by database id. */
 export const Answer = z.object({
-  answerable: z.boolean(),
+  answerable: z.boolean().default(true), // small models often omit it; the quote check still decides
   answer: z.string(),
   citations: z.array(z.object({ source: z.string(), quote: z.string() })),
 });
