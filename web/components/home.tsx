@@ -98,7 +98,7 @@ export default function Home() {
           }}
         >
           <span className="font-semibold text-action">{uploading ? `Uploading ${uploading}…` : 'Add a document'}</span>
-          <span className="block text-sm text-muted">Drop or choose a PDF, TXT or MD file, up to 25 MB</span>
+          <span className="block text-sm text-muted">Drop or choose a PDF, TXT or MD file, up to 25 MB and 500 pages</span>
           <input
             type="file"
             accept=".pdf,.txt,.md"
@@ -110,6 +110,16 @@ export default function Home() {
             }}
           />
         </label>
+
+        <details className="text-sm text-muted">
+          <summary className="cursor-pointer underline underline-offset-4">What can I upload?</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li>Files up to 25 MB and 500 pages.</li>
+            <li>Scanned pages: up to 30 per file, English only, no larger than about A2. Scans can be misread, so check the original.</li>
+            <li>Very long, dense documents may not finish processing. Split them into parts if that happens.</li>
+            <li>Uploading a file with the same name replaces the old version.</li>
+          </ul>
+        </details>
 
         {error && (
           <p role="alert" className="text-danger">
