@@ -107,14 +107,14 @@ function Answer({ reply, onOpen }: { reply: Reply; onOpen: (c: Citation) => void
 type OnOpen = (c: Citation) => void;
 type Past = { question: string; askedAt: string; reply: Reply };
 
-/** Earlier questions, newest first; each opens to its answer and sources. */
-function History({ onCleared, onOpen }: { onCleared: () => void; onOpen: OnOpen }) {
+/** Earlier chats, the most recently used first; each opens to its questions, answers and sources. */
+function History({ currentId, onCleared, onOpen }: { currentId: string; onCleared: () => void; onOpen: OnOpen }) {
   const [past, setPast] = useState<Past[]>(); // undefined = loading
   const [error, setError] = useState('');
 
   useEffect(() => {
     api<Past[]>('/chat')
-      .then((turns) => setPast(turns.reverse()))
+      .then(setPast)
       .catch((e) => setError(`Couldn't load your history: ${e.message}`));
   }, []);
 
@@ -130,6 +130,11 @@ function History({ onCleared, onOpen }: { onCleared: () => void; onOpen: OnOpen 
     }
   }
 
+  // the server lists questions oldest first
+  const byChat = new Map<string, Past[]>();
+  for (const t of past ?? []) byChat.set(t.reply.conversationId, [...(byChat.get(t.reply.conversationId) ?? []), t]);
+  const chats = [...byChat].sort(([, a], [, b]) => b.at(-1)!.askedAt.localeCompare(a.at(-1)!.askedAt));
+
   return (
     <div className="mx-auto max-w-2xl">
       {error && (
@@ -138,28 +143,39 @@ function History({ onCleared, onOpen }: { onCleared: () => void; onOpen: OnOpen 
         </p>
       )}
       {!past && !error && <p className="text-muted">Loading your history…</p>}
-      {past?.length === 0 && <p className="text-muted">No past questions yet.</p>}
+      {past?.length === 0 && <p className="text-muted">No chats yet.</p>}
       {!!past?.length && (
         <>
           <div className="mb-3 flex items-center justify-between gap-3 text-sm text-muted">
-            <p>{past.length === 1 ? 'Your last question' : `Your last ${past.length} questions`}</p>
+            <p>{plural(chats.length, 'chat')}</p>
             <button className="flex items-center gap-1.5 rounded-md hover:text-danger" onClick={clear}>
               <Icon name="trash" className="size-4" />
               Clear history
             </button>
           </div>
           <ul className="space-y-2">
-            {past.map((t, i) => (
-              <li key={t.askedAt + i}>
+            {chats.map(([id, turns]) => (
+              <li key={id}>
                 <details className="group rounded-md border bg-white">
                   <summary className="flex cursor-pointer list-none items-start gap-2 p-3">
                     <Icon name="chevronRight" className="mt-1 size-4 text-muted group-open:rotate-90" />
-                    <span className="min-w-0 flex-1 font-semibold">{t.question}</span>
-                    <span className="shrink-0 text-sm text-muted">{when(t.askedAt)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">{turns[0].question}</span>
+                      <span className="text-sm text-muted">
+                        {plural(turns.length, 'question')}
+                        {id === currentId && <span className="text-action">, current chat</span>}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-sm text-muted">{when(turns.at(-1)!.askedAt)}</span>
                   </summary>
-                  <div className="border-t px-4 pb-4">
-                    <Answer reply={t.reply} onOpen={onOpen} />
-                  </div>
+                  <ol className="divide-y border-t">
+                    {turns.map((t, i) => (
+                      <li key={t.askedAt + i} className="px-4 py-4">
+                        <h3 className="font-bold">{t.question}</h3>
+                        <Answer reply={t.reply} onOpen={onOpen} />
+                      </li>
+                    ))}
+                  </ol>
                 </details>
               </li>
             ))}
@@ -222,6 +238,13 @@ export default function Chat({ userId, docCount, onOpen }: { userId: string; doc
     };
   }, []);
 
+  /** The server already has this chat: a new id is all it takes to leave it in History. */
+  function newChat() {
+    remember({ id: crypto.randomUUID(), pending: undefined });
+    setTurns([]);
+    setQuestion('');
+  }
+
   useEffect(() => {
     if (turns.length) end.current?.scrollIntoView({ block: 'end' });
   }, [turns]);
@@ -246,7 +269,7 @@ export default function Chat({ userId, docCount, onOpen }: { userId: string; doc
 
   return (
     <main className="flex min-h-[70dvh] min-w-0 flex-1 flex-col lg:min-h-0" aria-label="Chat with your documents">
-      <nav aria-label="Chat views" className="flex justify-center gap-6 border-b bg-white px-5">
+      <nav aria-label="Chat views" className="flex items-center justify-center gap-6 border-b bg-white px-5">
         {(['chat', 'history'] as const).map((name) => (
           <button
             key={name}
@@ -258,17 +281,23 @@ export default function Chat({ userId, docCount, onOpen }: { userId: string; doc
             {name === 'chat' ? 'Chat' : 'History'}
           </button>
         ))}
+        <button
+          className="btn flex items-center gap-1.5 py-1.5 text-sm"
+          title={busy ? 'Wait for the answer first' : 'Keep this chat in History and start a new one'}
+          disabled={busy || restoring || turns.length === 0}
+          onClick={() => {
+            newChat();
+            setTab('chat');
+          }}
+        >
+          <Icon name="plus" className="size-4" />
+          New chat
+        </button>
       </nav>
 
       {tab === 'history' && (
         <div className="flex-1 overflow-y-auto px-5 py-8">
-          <History
-            onOpen={onOpen}
-            onCleared={() => {
-              setTurns([]);
-              remember({ id: crypto.randomUUID(), pending: undefined });
-            }}
-          />
+          <History currentId={session.id} onOpen={onOpen} onCleared={newChat} />
         </div>
       )}
 
