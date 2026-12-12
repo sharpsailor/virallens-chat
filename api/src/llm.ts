@@ -23,6 +23,11 @@ export function parseAnswer(text: unknown): Answer | null {
   }
 }
 
+const TIMEOUT_MS = 120_000; // free models are slow; still well inside the 300 s function limit
+const unreachable = (): never => {
+  throw new LlmError(504); // network error, timeout or broken response
+};
+
 /**
  * One call to an OpenAI-compatible chat API (OpenRouter by default; Groq, Ollama, vLLM also work
  * via LLM_BASE_URL). The model gets no tools. Its output is untrusted and checked by verify().
@@ -32,7 +37,7 @@ export async function ask(userMessage: string): Promise<Answer | null> {
   const res = await fetch(`${env.LLM_BASE_URL}/chat/completions`, {
     method: 'POST',
     headers: { authorization: `Bearer ${env.LLM_API_KEY}`, 'content-type': 'application/json' },
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(TIMEOUT_MS), // covers reading the body too
     body: JSON.stringify({
       model: env.LLM_MODEL,
       temperature: 0,
@@ -45,10 +50,9 @@ export async function ask(userMessage: string): Promise<Answer | null> {
         { role: 'user', content: userMessage },
       ],
     }),
-  }).catch(() => {
-    throw new LlmError(504); // network error or timeout
-  });
+  }).catch(unreachable);
   if (!res.ok) throw new LlmError(res.status);
-  const body = (await res.json()) as { choices?: { message?: { content?: unknown } }[] };
+  // the headers can arrive in time and the answer not: that must be the same failure, not a crash
+  const body = (await res.json().catch(unreachable)) as { choices?: { message?: { content?: unknown } }[] };
   return parseAnswer(body.choices?.[0]?.message?.content);
 }

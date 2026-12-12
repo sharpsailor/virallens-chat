@@ -142,7 +142,7 @@ function History({ onCleared, onOpen }: { onCleared: () => void; onOpen: OnOpen 
       {!!past?.length && (
         <>
           <div className="mb-3 flex items-center justify-between gap-3 text-sm text-muted">
-            <p>Your last {plural(past.length, 'question')}</p>
+            <p>{past.length === 1 ? 'Your last question' : `Your last ${past.length} questions`}</p>
             <button className="flex items-center gap-1.5 rounded-md hover:text-danger" onClick={clear}>
               <Icon name="trash" className="size-4" />
               Clear history
@@ -170,14 +170,57 @@ function History({ onCleared, onOpen }: { onCleared: () => void; onOpen: OnOpen 
   );
 }
 
-export default function Chat({ docCount, onOpen }: { docCount?: number; onOpen: OnOpen }) {
+/**
+ * What the tab remembers about its current chat: only its id and an unanswered question. The answers come
+ * back from the server, so anything deleted there stays deleted.
+ */
+type Session = { id: string; pending?: { question: string; before: number } };
+
+export default function Chat({ userId, docCount, onOpen }: { userId: string; docCount?: number; onOpen: OnOpen }) {
+  const storeKey = `chat:${userId}`;
+  const [session] = useState<Session>(() => {
+    const saved = sessionStorage.getItem(storeKey);
+    return saved ? JSON.parse(saved) : { id: crypto.randomUUID() };
+  });
+  const remember = (next: Partial<Session>) => {
+    Object.assign(session, next);
+    sessionStorage.setItem(storeKey, JSON.stringify(session));
+  };
+  const [restoring, setRestoring] = useState(true);
+  const answered = (turns: { question: string }[], question: string) => turns.filter((t) => t.question === question).length;
   const hasDocs = docCount === undefined ? undefined : docCount > 0;
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState('');
-  const [conversationId, setConversationId] = useState<string>();
   const end = useRef<HTMLDivElement>(null);
   const busy = turns.some((t) => !t.reply && !t.error);
   const [tab, setTab] = useState<'chat' | 'history'>('chat');
+
+  // After a refresh (or a document being deleted): load this chat's answers again, and wait for one that
+  // was still being written.
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load(tries: number) {
+      try {
+        const past = (await api<Past[]>('/chat')).filter((t) => t.reply.conversationId === session.id);
+        if (!live) return;
+        const { pending } = session;
+        const waiting = pending && answered(past, pending.question) <= pending.before;
+        const giveUp = tries >= 60; // three minutes: longer than the server waits for the model
+        setTurns(waiting ? [...past, { question: pending.question, error: giveUp ? 'That answer did not arrive. Please ask again.' : undefined }] : past);
+        if (waiting && !giveUp) timer = setTimeout(load, 3000, tries + 1);
+        else remember({ pending: undefined });
+      } catch (e) {
+        if (live) setTurns([{ question: 'Your earlier chat', error: `Couldn't load it: ${(e as Error).message}` }]);
+      }
+      if (live) setRestoring(false);
+    }
+    load(0);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (turns.length) end.current?.scrollIntoView({ block: 'end' });
@@ -186,16 +229,18 @@ export default function Chat({ docCount, onOpen }: { docCount?: number; onOpen: 
   async function ask(e: React.FormEvent) {
     e.preventDefault();
     const q = question.trim();
-    if (q.length < 3 || busy) return;
+    if (q.length < 3 || busy || restoring) return;
+    remember({ pending: { question: q, before: answered(turns, q) } });
     setQuestion('');
     setTurns((ts) => [...ts, { question: q }]);
     const settle = (patch: Partial<Turn>) => setTurns((ts) => ts.map((t, i) => (i === ts.length - 1 ? { ...t, ...patch } : t)));
     try {
-      const reply = await askDocs(q, conversationId, (search) => settle({ search }));
-      setConversationId(reply.conversationId);
+      const reply = await askDocs(q, session.id, (search) => settle({ search }));
       settle({ reply });
+      remember({ pending: undefined });
     } catch (err) {
       settle({ error: (err as Error).message });
+      // left pending: if only the connection dropped, a refresh can still pick the answer up
     }
   }
 
@@ -221,7 +266,7 @@ export default function Chat({ docCount, onOpen }: { docCount?: number; onOpen: 
             onOpen={onOpen}
             onCleared={() => {
               setTurns([]);
-              setConversationId(undefined);
+              remember({ id: crypto.randomUUID(), pending: undefined });
             }}
           />
         </div>
@@ -229,7 +274,7 @@ export default function Chat({ docCount, onOpen }: { docCount?: number; onOpen: 
 
       {/* hidden rather than unmounted: an answer in progress keeps arriving while History is open */}
       <div className={`flex-1 overflow-y-auto px-5 py-8 ${tab === 'chat' ? '' : 'hidden'}`}>
-        {turns.length === 0 && hasDocs !== undefined && (
+        {turns.length === 0 && !restoring && hasDocs !== undefined && (
           <div className="mx-auto max-w-2xl pt-10">
             <Icon name={hasDocs ? 'search' : 'upload'} className="size-10 text-action" />
             <h2 className="mt-4 text-3xl font-bold tracking-tight">{hasDocs ? 'What would you like to know?' : 'Upload your first document'}</h2>
@@ -284,7 +329,7 @@ export default function Chat({ docCount, onOpen }: { docCount?: number; onOpen: 
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
           />
-          <button className="btn flex items-center gap-1.5" disabled={busy || !hasDocs || question.trim().length < 3}>
+          <button className="btn flex items-center gap-1.5" disabled={busy || restoring || !hasDocs || question.trim().length < 3}>
             Ask
             <Icon name="send" className="size-4" />
           </button>

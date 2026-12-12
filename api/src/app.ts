@@ -198,6 +198,7 @@ app.post('/chat', async (req, res) => {
   });
 
   let result: Verified;
+  let failure = ''; // the model could not be reached: still saved, so the question is not lost
   if (!hits.length || best < MIN_SIM) {
     result = { answered: false, answer: NOT_FOUND }; // no model call: nothing relevant to ground on
   } else {
@@ -211,7 +212,8 @@ app.post('/chat', async (req, res) => {
     } catch (e) {
       if (!(e instanceof LlmError)) throw e;
       console.error('llm call failed', safeError(e));
-      return finish(502, { error: 'The answer service is unavailable. Please try again.' });
+      failure = 'The answer service was too slow or unavailable. Please ask again.';
+      result = { answered: false, answer: failure };
     }
   }
 
@@ -220,12 +222,11 @@ app.post('/chat', async (req, res) => {
     citations: result.answered ? result.citations.length : 0,
   });
 
+  // The browser may name a new conversation itself. RLS hides other users' rows, so reusing one of
+  // their ids only fails on the primary key.
   const conversationId = await withUser(req.userId, async (t) => {
-    let cid = body.conversationId;
-    if (cid) {
-      if (!(await Conversation.findByPk(cid, { attributes: ['id'], transaction: t }))) return null;
-    } else {
-      cid = randomUUID();
+    const cid = body.conversationId ?? randomUUID();
+    if (!(await Conversation.findByPk(cid, { attributes: ['id'], transaction: t }))) {
       await Conversation.create({ id: cid, userId: req.userId }, { transaction: t });
     }
     await Message.create({ id: randomUUID(), conversationId: cid, userId: req.userId, role: 'user', content: body.question }, { transaction: t });
@@ -239,7 +240,7 @@ app.post('/chat', async (req, res) => {
     }
     return cid;
   });
-  if (!conversationId) return finish(404, { error: 'conversation not found' });
+  if (failure) return finish(502, { error: failure });
 
   finish(200, {
     conversationId,

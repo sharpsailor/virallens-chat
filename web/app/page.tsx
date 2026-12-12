@@ -15,5 +15,5 @@ export default function Page() {
 
   if (userId === undefined) return null; // no flash of the sign-in form for signed-in users
   // Keyed by user: nothing from one account (documents, chat) survives into another.
-  return userId ? <Home key={userId} /> : <Login />;
+  return userId ? <Home key={userId} userId={userId} /> : <Login />;
 }

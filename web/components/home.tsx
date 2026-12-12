@@ -34,7 +34,7 @@ function FilePicker({ onPick, disabled, label, className, children }: {
   );
 }
 
-export default function Home() {
+export default function Home({ userId }: { userId: string }) {
   const [open, setOpen] = useState(true); // documents sidebar
   const [docs, setDocs] = useState<Doc[]>(); // undefined = still loading
   const [error, setError] = useState('');
@@ -231,6 +231,7 @@ export default function Home() {
 
       <Chat
         key={epoch}
+        userId={userId}
         docCount={docs?.filter((d) => d.status === 'ready').length}
         onOpen={(c) => setPreviewing({ id: c.documentId, name: c.docName, cited: { page: c.page, quote: c.quote } })}
       />
